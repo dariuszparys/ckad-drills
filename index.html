@@ -4,31 +4,109 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CKAD drills</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
 <script>
   // Apply the saved theme before first paint to avoid a flash.
-  try { const t = localStorage.getItem("ckad-drills-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+  try {
+    const t = localStorage.getItem("ckad-drills-theme");
+    if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+    if (localStorage.getItem("ckad-drills-sidebar") === "collapsed") {
+      document.documentElement.dataset.sidebar = "collapsed";
+    }
+  } catch (e) {}
 </script>
 <link rel="stylesheet" href="app/style.css">
 </head>
 <body>
-<aside id="sidebar">
-  <header class="brand">
-    <div>
-      <h1>CKAD drills</h1>
-      <div id="overall" class="muted"></div>
-    </div>
-    <div class="brand-btns">
-      <button id="theme-toggle" class="theme-btn" type="button"></button>
-      <button id="mode-toggle" class="theme-btn" type="button"></button>
-    </div>
-  </header>
-  <nav id="nav"></nav>
-  <footer class="side-foot">
-    <button class="reset-btn" data-reset="all">↺ Reset all progress</button>
-  </footer>
-</aside>
-<main id="main"></main>
+<div class="app-shell">
+  <aside id="sidebar" aria-label="Course navigation">
+    <header class="brand">
+      <div class="brand-top">
+        <a href="#/" class="brand-link">
+          <span class="brand-logo" aria-hidden="true">⎈</span>
+          <div>
+            <h1>CKAD drills</h1>
+            <div id="overall" class="muted small"></div>
+          </div>
+        </a>
+        <button id="sidebar-collapse" class="icon-btn" type="button" title="Collapse sidebar" aria-label="Collapse sidebar">«</button>
+      </div>
+      <div class="brand-actions">
+        <button id="cmd-palette-btn" class="cmd-trigger" type="button" title="Search drills, curriculum, and cheatsheet (⌘K / Ctrl+K)">
+          <span class="cmd-trigger-label">Search drills &amp; docs…</span>
+          <kbd>⌘K</kbd>
+        </button>
+        <div class="brand-btns">
+          <button id="theme-toggle" class="theme-btn" type="button"></button>
+          <button id="mode-toggle" class="theme-btn" type="button"></button>
+        </div>
+        <div class="brand-pills">
+          <button id="quickref-btn" class="pill-btn" type="button" title="Open CKAD Quick Reference Drawer">
+            <span>📋 Quick Ref</span>
+          </button>
+          <button id="cluster-mode-btn" class="pill-btn cluster-pill" type="button" title="Switch between Browser Sandbox and Real Cluster">
+            <span class="status-dot"></span>
+            <span class="cluster-pill-text">Browser Sandbox</span>
+          </button>
+        </div>
+      </div>
+    </header>
+    <nav id="nav"></nav>
+    <footer class="side-foot">
+      <div class="side-foot-row">
+        <button id="export-progress-btn" class="foot-btn" type="button" title="Export progress as JSON">Export JSON</button>
+        <button id="import-progress-btn" class="foot-btn" type="button" title="Import progress from JSON">Import JSON</button>
+      </div>
+      <button class="reset-btn" data-reset="all" type="button">↺ Reset all progress</button>
+    </footer>
+  </aside>
+  <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+  <div class="main-wrap">
+    <header id="topbar" class="topbar">
+      <div class="topbar-left">
+        <button id="sidebar-expand" class="icon-btn topbar-menu-btn" type="button" title="Open navigation" aria-label="Open navigation">☰</button>
+        <a href="#/" class="topbar-brand">CKAD drills</a>
+        <span id="topbar-crumbs" class="topbar-crumbs"></span>
+      </div>
+      <div class="topbar-right">
+        <button id="topbar-cmd-btn" class="pill-btn" type="button" title="Command Palette (⌘K / Ctrl+K)">Search <kbd>⌘K</kbd></button>
+        <button id="topbar-quickref-btn" class="pill-btn" type="button" title="CKAD Quick Reference">Quick Ref</button>
+        <button id="topbar-cluster-btn" class="pill-btn cluster-pill" type="button" title="Cluster Connection">
+          <span class="status-dot"></span>
+          <span class="cluster-pill-text">Browser Sandbox</span>
+        </button>
+      </div>
+    </header>
+    <main id="main"></main>
+  </div>
+</div>
+
+<div id="cmd-palette-root"></div>
+<div id="quickref-drawer-root"></div>
+<div id="cluster-modal-root"></div>
+<div id="toast-root" class="toast-root" aria-live="polite"></div>
+
 <script src="app/data.js"></script>
-<script src="app/app.js"></script>
+<script src="app/js/yaml.js"></script>
+<script src="app/js/k8s-engine.js"></script>
+<script src="app/js/shell.js"></script>
+<script src="app/js/scenarios-index.js"></script>
+<script src="app/js/scenarios-ch02.js"></script>
+<script src="app/js/scenarios-ch03.js"></script>
+<script src="app/js/scenarios-ch04.js"></script>
+<script src="app/js/scenarios-ch05.js"></script>
+<script src="app/js/scenarios-ch06.js"></script>
+<script src="app/js/scenarios-ch07.js"></script>
+<script src="app/js/scenarios-ch08.js"></script>
+<script src="app/js/scenarios-mock.js"></script>
+<script src="app/js/bridge-client.js"></script>
+<script src="app/js/terminal-ui.js"></script>
+<script src="app/js/editor-ui.js"></script>
+<script src="app/js/visualizer-ui.js"></script>
+<script src="app/js/platform-ui.js"></script>
+<script src="app/js/app.js"></script>
 </body>
 </html>

@@ -1,20 +1,44 @@
 # CKAD drills
 
-Interactive practice for the Certified Kubernetes Application Developer (CKAD)
-exam: 81 hands-on drills, a two-hour mock exam, and a read-through curriculum,
-all tested on Kubernetes v1.37. The page shows only the task at first. You
-reveal help step by step: hint 1, then hint 2, then the full solution, then an
-explanation of why it works.
+Interactive practice platform for the Certified Kubernetes Application Developer (CKAD)
+exam: 81 hands-on drills, a two-hour 16-task mock exam, and a read-through curriculum,
+aligned with Kubernetes v1.37. Solve all 97 tasks directly inside your browser with zero
+installation — or connect a real cluster via GitHub Codespaces, the local WebSocket
+bridge, or minikube.
 
-**Use it online:** <https://dariuszparys.github.io/ckad-drills/>. Nothing to
-install for reading the curriculum or the drills; you need your own cluster to
-solve them (see Getting started). Your progress is stored in your browser only.
+**Use it online:** <https://dariuszparys.github.io/ckad-drills/> (also works offline from
+`file://` or `localhost` with zero external runtime dependencies). Your progress is stored
+in your browser only, with JSON export and import.
 
 This is an independent study project. It is not affiliated with, endorsed by
 or sponsored by the Linux Foundation or the CNCF, and it contains no questions
 from the real exam. See the Disclaimer section at the end.
 
-## Getting started
+## Interactive Browser Workbench (Zero Install)
+
+Open <https://dariuszparys.github.io/ckad-drills/> or `index.html` and jump straight into any drill:
+
+- **In-browser Kubernetes v1.37 sandbox:** 2-node simulated cluster (`ckad`, `ckad-m02`) with Deployments, ReplicaSets, Jobs, CronJobs, Services, EndpointSlices, Ingress, Gateway API, NetworkPolicies, RBAC, ConfigMaps, Secrets, Quotas, CRDs, Helm, Docker/Podman image builds, and virtual `/opt/course` files.
+- **Interactive terminal:** `k` (`kubectl`), `$do`, `$now`, pipes, redirects, heredocs, tab completion (`shell.complete`), command history, and quick-insert exam chips.
+- **YAML / Dockerfile editor:** Multi-file tabs, syntax highlighting, live YAML/Kubernetes manifest linting, and integrated `k edit` / `vim` sessions with **Save & Apply**.
+- **Live cluster visualizer:** Real-time topology of Deployments → ReplicaSets → Pods, Services → EndpointSlices, NetworkPolicies, RBAC, Pod Inspector (containers, probes, logs, events), plus **Mock Exam Strict Mode** to hide the visualizer during timed mock runs.
+- **Live auto-grader:** Click **Check Solution** on any of the 97 drills or mock exam tasks to verify every requirement programmatically.
+- **Exam Readiness Dashboard & tools:** Weighted CKAD domain mastery rings, Smart Next Drill recommendations, spaced-repetition review queue, `⌘K` / `Ctrl+K` Command Palette, and slide-over CKAD Speed Sheet drawer.
+
+## Optional Real Cluster Workflows
+
+Prefer running against a real Kubernetes control plane? Use the **Cluster Mode** switcher in the app:
+
+1. **1-Click GitHub Codespaces:** Launch a preconfigured devcontainer (`.devcontainer/devcontainer.json`) with a 2-node `kind` cluster, `kubectl`, `helm`, `/opt/course`, and the WebSocket terminal bridge running automatically.
+2. **Local WebSocket Bridge (`tools/bridge.py`):** Serve the app and connect the browser terminal to your local `ckad-env.sh` bash shell and minikube/kind cluster:
+
+   ```bash
+   python3 tools/bridge.py --port 8766
+   ```
+
+3. **Standalone Minikube + Practice Shell:** Follow the classic local setup below to run drills in your own terminal alongside the browser.
+
+## Getting started (Standalone Minikube)
 
 ### Once
 
@@ -93,14 +117,16 @@ memory there, as the [cheatsheet](cheatsheet.md) explains.
 
 1. Read the task and start the timer. It counts down from the drill's time
    budget and turns red when you run over.
-2. Solve it in your cluster (minikube; see the **Chapter setup** box and
-   [minikube.md](minikube.md)).
-3. Stuck? Click **Show hint 1**. Hint 2 only appears after hint 1.
-4. Still stuck? Click **Show solution**.
-5. Click **Show verify commands** to check your work. You can open these at any
-   time without seeing the solution.
-6. Click **Mark as solved**. The sidebar shows ✓ in green if you solved it
-   without help and in amber if you used hints or the solution.
+2. Solve it in the built-in **Terminal** / **YAML / Files** editor (or in your
+   connected real cluster; see the **Chapter setup** box and [minikube.md](minikube.md)).
+3. Click **Check Solution** in the **Live Auto-Grader** to test your cluster state
+   against every requirement (solves cleanly if you haven't opened the solution).
+4. Stuck? Click **Show hint 1**. Hint 2 only appears after hint 1.
+5. Still stuck? Click **Show solution**, or open the **Quick Ref** drawer (`⌘K`)
+   to look up generators and syntax without leaving the drill.
+6. Click **Show verify commands** to inspect the cluster manually, or **Mark as solved**.
+   The sidebar shows ✓ in green if solved without help and in amber if hints or
+   the solution were used.
 7. Open **Show explanation: why it works**. It unlocks once you've solved the
    drill or opened the solution. It says why the solution is what it is, what
    to remember for the exam, and where the allowed docs cover it, with a
@@ -149,8 +175,8 @@ The **Mock exam** section has one 120-minute clock for all 16 tasks and a
 **Score this task** checklist per task. The total score appears on the mock
 exam overview, and you need 66 of 100 points to pass.
 
-Keyboard: `n` next drill, `p` previous drill, `h` next hint, `t` start or pause
-the timer.
+Keyboard: `⌘K` / `Ctrl+K` command palette, `n` next drill, `p` previous drill, `h` next hint, `t` start or pause
+the timer (single-key shortcuts pause automatically while typing in the terminal, editor, or search inputs).
 
 The button at the top of the sidebar switches the colour theme: **Auto**
 follows your operating system, or pick **Light** or **Dark**. The choice is
@@ -179,8 +205,10 @@ To start over:
 | `curriculum/` | `map.json` (exam domains, competencies, and which drills practise them), `00-exam.md`, and one page per domain |
 | `CONTENT-GUIDE.md` | Rules and templates for explanations and curriculum pages |
 | `tools/build.py` | Combines all of the above into `app/data.js` and checks nothing is missing |
+| `tools/bridge.py` | Zero-dependency HTTP server + WebSocket PTY bridge for connecting the UI to a real local/Codespaces shell |
 | `tools/check_links.py` | Checks that every docs link is on an exam-allowed site, loads, and has a real anchor |
-| `app/` | The page: `app.js`, `style.css` and the generated `data.js` |
+| `app/` | The platform UI (`app/js/app.js`, `app/js/platform-ui.js`, workbench, simulated engine, scenarios, `style.css`, and generated `data.js`) |
+| `.devcontainer/` | 1-click GitHub Codespaces setup with 2-node `kind` cluster, `kubectl`, `helm`, and bridge |
 | `ckad-env.sh` | Bash practice shell with the exam aliases and GNU sed |
 | `cheatsheet.md`, `minikube.md` | Reference docs the drills link to. They are embedded in `app/data.js` and open rendered inside the page |
 
