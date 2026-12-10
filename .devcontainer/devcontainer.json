@@ -1,0 +1,30 @@
+{
+  "name": "CKAD Interactive Learning Drills",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "moby": true,
+      "version": "latest"
+    },
+    "ghcr.io/devcontainers/features/python:1": {
+      "version": "3.12"
+    },
+    "ghcr.io/devcontainers/features/kubectl-helm-minikube:1": {
+      "version": "latest",
+      "helm": "latest",
+      "minikube": "none"
+    }
+  },
+  "forwardPorts": [8766],
+  "portsAttributes": {
+    "8766": {
+      "label": "CKAD Drills Lab & Terminal Bridge",
+      "onAutoForward": "openBrowser"
+    }
+  },
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "postStartCommand": "bash -c 'pgrep -f \"tools/bridge.py\" >/dev/null || nohup python3 tools/bridge.py --host 0.0.0.0 --port 8766 >/tmp/ckad-bridge.log 2>&1 &'",
+  "remoteEnv": {
+    "CKAD_BRIDGE_PORT": "8766"
+  }
+}
