@@ -112,6 +112,11 @@
   }
 
   function pickRecommendedDrill(ctx, readiness, queue) {
+    // 0. Fresh start (no progress yet): start at the first drill (2.1)
+    var hasAnyProgress = ctx.allDrills.some(function (d) { return ctx.statusOf(d.id) !== "todo"; });
+    if (!hasAnyProgress && ctx.allDrills.length) {
+      return { drill: ctx.allDrills[0], reason: "Start from the first drill", fresh: true };
+    }
     // 1. Resume an in-progress or peeked drill first
     for (var i = 0; i < queue.length; i++) {
       if (queue[i].priority === 1 || queue[i].priority === 4) return { drill: queue[i].drill, reason: queue[i].reason };
@@ -161,7 +166,7 @@
       '<p class="lead">Practice all 97 drills directly in the browser with an interactive Kubernetes v1.37 sandbox, live YAML editor, cluster visualizer, and auto-grader — or connect a real cluster via GitHub Codespaces or local bridge.</p>' +
       '<div class="hero-actions">' +
       (rec && rec.drill
-        ? '<a class="btn-primary" href="#/d/' + esc(rec.drill.id) + '">▶ Continue: ' + esc(recLabel + " — " + rec.drill.title) + "</a>"
+        ? '<a class="btn-primary" href="#/d/' + esc(rec.drill.id) + '">' + (rec.fresh ? "▶ Start: " : "▶ Continue: ") + esc(recLabel + " — " + rec.drill.title) + "</a>"
         : "") +
       '<a class="btn-tonal" href="#/ch/mock-exam">⏱ 2-Hour Mock Exam</a>' +
       '<button class="btn-outlined" type="button" data-open-cluster>' +
