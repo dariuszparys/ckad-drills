@@ -4257,6 +4257,7 @@
     const ret = this.callbacks.onOpenEditor({
       path: absPath,
       title: `${cmd} ${fileArg}`,
+      editor: cmd,
       content: existing,
       onSave: async (newText) => {
         saved = true;

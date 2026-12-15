@@ -20,7 +20,7 @@ Open <https://dariuszparys.github.io/ckad-drills/> or `index.html` and jump stra
 
 - **In-browser Kubernetes v1.37 sandbox:** 2-node simulated cluster (`ckad`, `ckad-m02`) with Deployments, ReplicaSets, Jobs, CronJobs, Services, EndpointSlices, Ingress, Gateway API, NetworkPolicies, RBAC, ConfigMaps, Secrets, Quotas, CRDs, Helm, Docker/Podman image builds, and virtual `/opt/course` files.
 - **Interactive terminal:** `k` (`kubectl`), `$do`, `$now`, pipes, redirects, heredocs, tab completion (`shell.complete`), command history, and quick-insert exam chips.
-- **YAML / Dockerfile editor:** Multi-file tabs, syntax highlighting, live YAML/Kubernetes manifest linting, and integrated `k edit` / `vim` sessions with **Save & Apply**.
+- **YAML / Dockerfile editor (with Vim mode):** Multi-file tabs, syntax highlighting, live YAML/Kubernetes manifest linting, toggleable Vim keybindings (`Normal`/`Insert`/`Visual`, motions, `dd`/`dw`/`diw`/`ci"`/`yy`/`p`/`u`/`Ctrl+r`/`.`, `:w`, `:wq`, `:q!`, `:%s/.../.../g`, `/search`), and integrated `k edit` / `vim` sessions with **Save & Apply**.
 - **Live cluster visualizer:** Real-time topology of Deployments → ReplicaSets → Pods, Services → EndpointSlices, NetworkPolicies, RBAC, Pod Inspector (containers, probes, logs, events), plus **Mock Exam Strict Mode** to hide the visualizer during timed mock runs.
 - **Live auto-grader:** Click **Check Solution** on any of the 97 drills or mock exam tasks to verify every requirement programmatically.
 - **Exam Readiness Dashboard & tools:** Weighted CKAD domain mastery rings, Smart Next Drill recommendations, spaced-repetition review queue, `⌘K` / `Ctrl+K` Command Palette, and slide-over CKAD Speed Sheet drawer.
@@ -29,14 +29,24 @@ Open <https://dariuszparys.github.io/ckad-drills/> or `index.html` and jump stra
 
 Prefer running against a real Kubernetes control plane? Use the **Cluster Mode** switcher in the app:
 
-1. **1-Click GitHub Codespaces:** Launch a preconfigured devcontainer (`.devcontainer/devcontainer.json`) with a 2-node `kind` cluster, `kubectl`, `helm`, `/opt/course`, and the WebSocket terminal bridge running automatically.
-2. **Local WebSocket Bridge (`tools/bridge.py`):** Serve the app and connect the browser terminal to your local `ckad-env.sh` bash shell and minikube/kind cluster:
+1. **Local Docker or Any Kubernetes Cluster (Zero-Clone Setup):** Open the **Cluster Execution Mode** dialog from the dashboard or top bar (`🐳 Connect Docker / K8s Cluster`) and run the generated one-liner in your terminal — no git clone required:
+
+   ```bash
+   # Use local Docker Desktop / OrbStack / kind (or create a 2-node kind cluster)
+   curl -fsSL https://dariuszparys.github.io/ckad-drills/tools/connect-cluster.sh | bash -s -- --mode docker
+
+   # Or connect any existing kubectl context (minikube, k3s, EKS, GKE, AKS, ...)
+   curl -fsSL https://dariuszparys.github.io/ckad-drills/tools/connect-cluster.sh | bash -s -- --mode existing
+   ```
+
+2. **1-Click GitHub Codespaces:** Launch a preconfigured devcontainer (`.devcontainer/devcontainer.json`) with a 2-node `kind` cluster, `kubectl`, `helm`, `/opt/course`, and the WebSocket terminal bridge running automatically.
+3. **Local WebSocket Bridge (`tools/bridge.py`) from a clone:** Serve the app and connect the browser terminal to your local `ckad-env.sh` bash shell and minikube/kind cluster:
 
    ```bash
    python3 tools/bridge.py --port 8766
    ```
 
-3. **Standalone Minikube + Practice Shell:** Follow the classic local setup below to run drills in your own terminal alongside the browser.
+4. **Standalone Minikube + Practice Shell:** Follow the classic local setup below to run drills in your own terminal alongside the browser.
 
 ## Getting started (Standalone Minikube)
 
