@@ -1213,9 +1213,10 @@ code {
 .ed-session-title { font-weight: 700; font-size: 13px; }
 .ed-session-sub { font-size: 12px; opacity: 0.9; }
 .ed-session-actions { display: flex; gap: 6px; }
-.ed-btn-session-save {
-  background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); border-color: transparent; font-weight: 600;
+.ed-btn.ed-btn-session-save {
+  background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); border-color: var(--md-sys-color-primary); font-weight: 600;
 }
+.ed-btn.ed-btn-session-save:hover { filter: brightness(1.06); }
 
 .ed-tabs-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -1298,23 +1299,24 @@ code {
 .ed-workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; position: relative; }
 .ed-gutter {
   width: 50px; padding: 12px 6px 36px 6px; text-align: right;
-  font: 400 12.5px/1.55 var(--font-mono);
+  font: 400 13px/20px var(--font-mono);
   color: var(--md-sys-color-on-surface-variant);
   background: var(--md-sys-color-surface-container-low);
   border-right: 1px solid var(--md-sys-color-outline-variant);
   user-select: none; overflow: hidden; flex-shrink: 0;
 }
-.ed-gutter-line { display: flex; justify-content: flex-end; gap: 4px; height: 1.55em; }
+.ed-gutter-line { display: flex; justify-content: flex-end; gap: 4px; height: 20px; line-height: 20px; }
 .ed-gutter-line.is-error { color: var(--md-sys-color-error); font-weight: 700; }
 .ed-gutter-line.is-warning { color: var(--md-sys-color-warn); font-weight: 700; }
 .ed-code-wrap { flex: 1; min-width: 0; position: relative; overflow: hidden; }
 .ed-highlight, .ed-textarea {
-  position: absolute; inset: 0; margin: 0;
-  font: 400 12.5px/1.55 var(--font-mono);
+  position: absolute; inset: 0; margin: 0; box-sizing: border-box;
+  font: 400 13px/20px var(--font-mono);
   font-variant-ligatures: none; font-kerning: none;
   letter-spacing: 0; word-spacing: 0;
   tab-size: 2; -moz-tab-size: 2;
-  white-space: pre; border: 0; width: 100%; height: 100%;
+  white-space: pre; overflow-wrap: normal; word-wrap: normal;
+  border: 0; width: 100%; height: 100%;
 }
 .ed-highlight {
   pointer-events: none; z-index: 1; overflow: hidden;
@@ -1337,16 +1339,16 @@ code {
 }
 .ed-textarea {
   z-index: 2; resize: none; overflow: auto; padding: 12px;
-  background: transparent; color: transparent;
+  -webkit-appearance: none; appearance: none;
+  background: transparent; color: transparent; -webkit-text-fill-color: transparent;
   caret-color: var(--md-sys-color-on-surface); outline: none;
 }
+.ed-textarea::selection { background: rgba(111, 156, 255, 0.28); }
 .ed-textarea.is-vim-block { caret-color: transparent; }
-.ed-vim-caret {
-  position: absolute; z-index: 3; pointer-events: none;
-  width: 1ch; height: 1.55em;
-  background: var(--md-sys-color-primary); opacity: 0.45;
+.ed-vim-block-char {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
   border-radius: 1px;
-  box-shadow: inset 0 -2px 0 var(--md-sys-color-primary);
 }
 .ed-tok-comment { color: var(--md-sys-color-outline); }
 .ed-tok-doc { color: var(--md-sys-color-outline); }
