@@ -179,6 +179,47 @@
     return clusterInfo;
   }
 
+  // Grader API: JSON calls to the bridge's HTTP side. A bridge started before
+  // these endpoints existed answers 404, reported as err.code === 'unsupported'.
+  async function graderRequest(path, body) {
+    if (typeof global.fetch !== 'function') {
+      throw new Error('fetch is unavailable');
+    }
+    const base = httpUrlFromWs(currentUrl || getDefaultUrl());
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 40000) : null;
+    try {
+      const resp = await global.fetch(`${base}${path}`, {
+        method: body ? 'POST' : 'GET',
+        headers: body ? { 'Content-Type': 'application/json' } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+        cache: 'no-store',
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.status === 404 && (!data || data.error === 'Not Found')) {
+        const err = new Error('This bridge is too old to grade drills');
+        err.code = 'unsupported';
+        throw err;
+      }
+      if (!resp.ok || !data || data.ok === false) {
+        throw new Error((data && data.error) || `HTTP ${resp.status}`);
+      }
+      return data;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  function fetchSnapshot() {
+    return graderRequest('/api/snapshot');
+  }
+
+  async function fetchFiles(paths) {
+    const data = await graderRequest('/api/files', { paths: Array.isArray(paths) ? paths : [] });
+    return data.files || {};
+  }
+
   async function autoProbe() {
     if (probePromise) return probePromise;
     probePromise = (async () => {
@@ -388,6 +429,8 @@
     getSiteBaseUrl,
     probeUrl,
     switchContext,
+    fetchSnapshot,
+    fetchFiles,
     autoProbe,
     connect,
     disconnect,

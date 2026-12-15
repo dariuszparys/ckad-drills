@@ -52,6 +52,7 @@ function loadScriptsIntoVm() {
     'app/js/vim-mode.js',
     'app/js/editor-ui.js',
     'app/js/bridge-client.js',
+    'app/js/real-grader.js',
   ];
 
   for (const rel of files) {
@@ -210,6 +211,48 @@ async function main() {
     assert.equal(updatedPod.spec.containers[0].image, 'nginx:1.28');
   });
 
+  // Real-cluster grading: feed the simulated cluster's objects and files to the
+  // grader the way the bridge would (a kubectl-style item list plus answer files).
+  function loopbackBridge(cluster) {
+    return {
+      fetchSnapshot: async () => {
+        const items = [];
+        cluster.resources.forEach((store) => store.forEach((obj) => items.push(JSON.parse(JSON.stringify(obj)))));
+        cluster.events.forEach((ev) => items.push(Object.assign({}, JSON.parse(JSON.stringify(ev)), { kind: 'Event' })));
+        return { ok: true, context: 'loopback', items, warnings: [] };
+      },
+      fetchFiles: async (paths) => {
+        const out = {};
+        for (const p of paths) out[p] = cluster.vfs.readFile(p);
+        return out;
+      }
+    };
+  }
+  const CRASH = /is not a function|is not defined|Cannot read prop|read-only/;
+  const crashed = (report) => report.results.filter((r) => !r.pass && !r.manual && CRASH.test(r.detail || ''));
+
+  await record('Real-cluster grader: an empty cluster passes no drill and no check crashes', async () => {
+    const empty = { fetchSnapshot: async () => ({ ok: true, context: 'empty', items: [] }), fetchFiles: async () => ({}) };
+    for (const ch of DRILL_DATA.chapters) {
+      for (const d of ch.drills) {
+        const report = await CKAD.realGrader.gradeDrill(d.id, empty);
+        assert.equal(report.passed, false, `Drill ${d.id} must not pass on an empty cluster`);
+        assert.equal(crashed(report).map((r) => `${d.id}: ${r.label}: ${r.detail}`).join('; '), '');
+      }
+    }
+  });
+
+  await record('Real-cluster grader: checks that need the starting state are reported as manual', async () => {
+    const cluster = new k8s.K8sCluster();
+    scenarios.initDrill('2.8', cluster);
+    const report = await CKAD.realGrader.gradeDrill('2.8', loopbackBridge(cluster));
+    const inPlace = report.results.find((r) => /updated in place/.test(r.label));
+    assert.ok(inPlace && inPlace.manual && !inPlace.pass, 'in-place check should be manual');
+    assert.equal(report.manualCount, report.results.filter((r) => r.manual).length);
+    assert.equal(report.passed, false);
+    assert.equal(scenarios.gradeDrill('2.8', cluster).manualCount, 0, 'sandbox grading has no manual checks');
+  });
+
   // Helper to run an end-to-end drill solution
   async function verifyDrillE2E(id, commands) {
     await record(`Drill ${id} FAIL -> PASS`, async () => {
@@ -243,6 +286,12 @@ async function main() {
         const failedChecks = after.results.filter((r) => !r.pass).map((r) => `${r.label} (${r.detail})`).join('; ');
         assert.fail(`Drill ${id} did not pass (${after.passedCount}/${after.totalCount}): ${failedChecks}`);
       }
+
+      // The same solved state, graded through the real-cluster path, must not fail any check.
+      const real = await CKAD.realGrader.gradeDrill(id, loopbackBridge(cluster));
+      const realFailed = real.results.filter((r) => !r.pass && !r.manual).map((r) => `${r.label} (${r.detail})`);
+      assert.equal(realFailed.join('; '), '', `Drill ${id} fails on the real-cluster path`);
+      assert.equal(real.passedCount + real.manualCount, real.totalCount);
     });
   }
 

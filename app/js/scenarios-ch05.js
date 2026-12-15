@@ -15,6 +15,9 @@
   }
 
   function getState(cluster, key) {
+    if (cluster && cluster.isRealCluster) {
+      throw new S.ManualCheck('Compares with the starting state, which only the sandbox records');
+    }
     var st = stateMap.get(cluster);
     return st ? st[key] : undefined;
   }

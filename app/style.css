@@ -971,6 +971,7 @@ details.setup .md { padding: 0 14px 8px; font-size: 13.5px; }
   color: var(--md-sys-color-on-error-container);
 }
 .grader-icon { font-weight: 700; flex-shrink: 0; }
+.grader-check.manual .grader-icon { color: var(--md-sys-color-on-surface-variant); }
 .grader-detail { font-size: 12px; opacity: 0.9; margin-top: 2px; font-family: var(--font-mono); }
 
 /* Steps (Hints, Solution, Verify, Explanation) */
@@ -1076,6 +1077,16 @@ code {
 }
 .code:hover .copy { opacity: 1; }
 .code.wrap pre { white-space: pre-wrap; word-break: break-word; padding-right: 64px; }
+.verify-list { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; }
+.verify-item .code { margin: 0; }
+.verify-expect {
+  display: flex; gap: 8px; margin: 5px 2px 0;
+  font: 12.5px/1.5 var(--font-mono);
+  color: var(--md-sys-color-on-surface-variant);
+  overflow-wrap: anywhere;
+}
+.verify-expect::before { content: "→"; flex-shrink: 0; color: var(--md-sys-color-primary); }
+.verify-note { margin: 0; font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
 .table { overflow-x: auto; }
 .md table { border-collapse: collapse; margin: 10px 0; font-size: 13.5px; }
 .md th, .md td { border: 1px solid var(--md-sys-color-outline-variant); padding: 6px 10px; text-align: left; vertical-align: top; }

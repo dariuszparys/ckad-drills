@@ -49,7 +49,7 @@ k apply -f 4.1.yaml
 **Verify**
 ```bash
 k -n design-a get job sleepy -w        # COMPLETIONS 0/6 -> 6/6
-k -n design-a get po -l job-name=sleepy
+k -n design-a get po -l job-name=sleepy     # 6 pods, STATUS Completed, RESTARTS 0
 ```
 </details>
 
@@ -140,9 +140,9 @@ k apply -f 4.3.yaml
 
 **Verify**
 ```bash
-k -n design-b get cj resting
+k -n design-b get cj resting     # SCHEDULE */2 * * * *, SUSPEND False
 k -n design-b create job resting-manual --from=cronjob/resting   # run it now
-k -n design-b get jobs
+k -n design-b get jobs     # resting-manual reaches COMPLETIONS 1/1 after a few seconds; resting-<number> jobs come from the schedule
 ```
 </details>
 
@@ -263,7 +263,7 @@ k -n design-d set resources deploy stressmeout --limits=cpu=500m,memory=300Mi
 **Verify**
 ```bash
 k -n design-d get po              # Running, restarts stop
-k -n design-d get deploy stressmeout -o jsonpath='{.spec.template.spec.containers[0].resources}{"\n"}'
+k -n design-d get deploy stressmeout -o jsonpath='{.spec.template.spec.containers[0].resources}{"\n"}'     # {"limits":{"cpu":"500m","memory":"300Mi"},"requests":{"cpu":"250m","memory":"128Mi"}}
 ```
 </details>
 
@@ -322,7 +322,7 @@ spec:
 
 **Verify**
 ```bash
-k -n design-d get pod design-pod1 -o jsonpath='{.spec.containers[0].resources}{"\n"}'
+k -n design-d get pod design-pod1 -o jsonpath='{.spec.containers[0].resources}{"\n"}'     # {"limits":{"cpu":"400m","memory":"128Mi"},"requests":{"cpu":"200m","memory":"64Mi"}}
 k -n design-d get pod design-pod1 -o jsonpath='{.status.qosClass}{"\n"}'   # Burstable
 ```
 </details>
@@ -408,7 +408,7 @@ k -n design-q run nores --image=nginx
 
 **Verify**
 ```bash
-k -n design-q get pod nores -o jsonpath='{.spec.containers[0].resources}{"\n"}'
+k -n design-q get pod nores -o jsonpath='{.spec.containers[0].resources}{"\n"}'     # {"limits":{"cpu":"200m","memory":"128Mi"},"requests":{"cpu":"100m","memory":"64Mi"}}
 ```
 </details>
 
@@ -471,7 +471,7 @@ k explain $(k get crd $C -o jsonpath='{.spec.names.kind}').spec | head
 
 **Verify**
 ```bash
-cat /opt/course/4.12/crd.txt
+cat /opt/course/4.12/crd.txt     # three lines: group, scope, served versions. For the Calico example: crd.projectcalico.org, Cluster, v1
 ```
 </details>
 

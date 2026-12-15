@@ -81,7 +81,7 @@ spec:
 
 **Verify**
 ```bash
-k -n cfg-a exec deploy/colorapp -- env | grep -E 'ILIKE|text|favorite|light|dark'
+k -n cfg-a exec deploy/colorapp -- env | grep -E 'ILIKE|text|favorite|light|dark'     # ILIKE=teal, text=grey, favorite=teal, light=l, dark=d
 ```
 </details>
 
@@ -190,7 +190,7 @@ k apply -f 5.4.yaml
 **Verify**
 ```bash
 k -n cfg-b exec deploy/foodie -- cat /food/entree      # schnitzel
-k -n cfg-b get secret specialofday -o jsonpath='{.data.entree}' | base64 -d; echo
+k -n cfg-b get secret specialofday -o jsonpath='{.data.entree}' | base64 -d; echo     # schnitzel
 ```
 </details>
 
@@ -269,7 +269,7 @@ k -n cfg-c rollout status deploy/roller
 
 **Verify**
 ```bash
-k -n cfg-c get deploy roller -o jsonpath='{.spec.strategy}{"\n"}'
+k -n cfg-c get deploy roller -o jsonpath='{.spec.strategy}{"\n"}'     # {"rollingUpdate":{"maxSurge":2,"maxUnavailable":0},"type":"RollingUpdate"}
 k -n cfg-c get rs -l app=roller        # old RS 0, new RS 6
 ```
 </details>
@@ -422,7 +422,7 @@ Note: the official nginx image symlinks `access.log` to stdout. Mounting a volum
 
 **Verify**
 ```bash
-k -n cfg-d exec basicpod -c tailer -- wget -qO- localhost >/dev/null
+k -n cfg-d exec basicpod -c tailer -- wget -qO- localhost >/dev/null     # no output; it sends the request that the next command looks for
 k -n cfg-d logs basicpod -c tailer --tail=2      # GET / line
 ```
 </details>
@@ -470,7 +470,7 @@ Add:
 
 **Verify**
 ```bash
-k -n cfg-b exec deploy/foodie -- df -h /newvol
+k -n cfg-b exec deploy/foodie -- df -h /newvol     # one filesystem line with /newvol in the Mounted on column
 k -n cfg-b get pvc reviewpvc        # Bound
 ```
 </details>
@@ -533,7 +533,7 @@ k apply -k prod/
 **Verify**
 ```bash
 k -n cfg-prod get deploy,cm     # prod-api (3/3), prod-api-config-<hash>
-k -n cfg-prod get deploy prod-api -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+k -n cfg-prod get deploy prod-api -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'     # nginx:1.28
 ```
 </details>
 
