@@ -358,13 +358,8 @@
     this.textareaEl.wrap = "off";
     this.textareaEl.setAttribute("aria-label", "File content editor");
 
-    this.vimCaretEl = el("div", "ed-vim-caret");
-    this.vimCaretEl.hidden = true;
-    this.vimCaretEl.setAttribute("aria-hidden", "true");
-
     codeWrap.appendChild(this.highlightEl);
     codeWrap.appendChild(this.textareaEl);
-    codeWrap.appendChild(this.vimCaretEl);
 
     workspace.appendChild(this.gutterEl);
     workspace.appendChild(codeWrap);
@@ -435,7 +430,6 @@
 
     this.textareaEl.addEventListener("scroll", function () {
       self._syncScroll();
-      self._syncVimCaret();
     });
 
     this.textareaEl.addEventListener("keydown", function (e) {
@@ -455,7 +449,7 @@
     });
 
     this.textareaEl.addEventListener("blur", function () {
-      if (self.vimCaretEl) self.vimCaretEl.hidden = true;
+      self._renderHighlight(self.textareaEl.value, self._currentLang);
     });
 
     this.vimCmdInputEl.addEventListener("input", function () {
@@ -894,8 +888,94 @@
     }, 110);
   };
 
+  Editor.prototype._shouldShowBlockCursor = function () {
+    return !!(
+      this.vimEnabled &&
+      this.vim &&
+      this.vim.mode !== "insert" &&
+      this.vim.mode !== "command" &&
+      this.vim.mode !== "search" &&
+      typeof document !== "undefined" &&
+      document.activeElement === this.textareaEl
+    );
+  };
+
+  function collectTextNodes(root, out) {
+    for (var child = root.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType === 3) {
+        out.push(child);
+      } else if (child.nodeType === 1) {
+        collectTextNodes(child, out);
+      }
+    }
+  }
+
+  function makeBlockSpan(text) {
+    var span = document.createElement("span");
+    span.className = "ed-vim-block-char";
+    span.textContent = text;
+    return span;
+  }
+
+  function applyInlineCursor(codeEl, text, cursorPos) {
+    var src = String(text || "");
+    if (src.length === 0) {
+      codeEl.innerHTML = '<span class="ed-vim-block-char">\u00A0</span>';
+      return codeEl.firstChild;
+    }
+
+    var nodes = [];
+    collectTextNodes(codeEl, nodes);
+    var pos = Math.max(0, Math.min(cursorPos, src.length));
+
+    if (pos >= src.length) {
+      if (src.endsWith("\n") && nodes.length > 0) {
+        var lastNode = nodes[nodes.length - 1];
+        if (lastNode.nodeValue && lastNode.nodeValue.endsWith(" ")) {
+          lastNode.nodeValue = lastNode.nodeValue.slice(0, -1);
+        }
+      }
+      var eofSpan = makeBlockSpan("\u00A0");
+      codeEl.appendChild(eofSpan);
+      return eofSpan;
+    }
+
+    var offset = 0;
+    for (var i = 0; i < nodes.length; i++) {
+      var tn = nodes[i];
+      var val = tn.nodeValue || "";
+      if (pos < offset + val.length) {
+        var local = pos - offset;
+        var ch = val.charAt(local);
+        var parent = tn.parentNode;
+        var before = val.slice(0, local);
+        if (ch === "\n") {
+          var nlSpan = makeBlockSpan("\u00A0");
+          var afterNl = val.slice(local);
+          if (before) parent.insertBefore(document.createTextNode(before), tn);
+          parent.insertBefore(nlSpan, tn);
+          tn.nodeValue = afterNl;
+          return nlSpan;
+        }
+        var chSpan = makeBlockSpan(ch);
+        var after = val.slice(local + 1);
+        if (before) parent.insertBefore(document.createTextNode(before), tn);
+        parent.insertBefore(chSpan, tn);
+        if (after) parent.insertBefore(document.createTextNode(after), tn);
+        parent.removeChild(tn);
+        return chSpan;
+      }
+      offset += val.length;
+    }
+    return null;
+  }
+
   Editor.prototype._renderHighlight = function (text, lang) {
     this.highlightCodeEl.innerHTML = highlightCode(text, lang);
+    if (this._shouldShowBlockCursor()) {
+      return applyInlineCursor(this.highlightCodeEl, text, this.vim.cursor);
+    }
+    return null;
   };
 
   Editor.prototype._runLint = function (text, lang) {
@@ -1062,44 +1142,24 @@
   };
 
   Editor.prototype._syncVimCaret = function () {
-    if (!this.vimCaretEl) return;
-    var showBlock = !!(
-      this.vimEnabled &&
-      this.vim &&
-      this.vim.mode !== "insert" &&
-      this.vim.mode !== "command" &&
-      this.vim.mode !== "search" &&
-      document.activeElement === this.textareaEl
-    );
-    this.textareaEl.classList.toggle("is-vim-block", !!(this.vimEnabled && this.vim && this.vim.mode !== "insert"));
-    if (!showBlock) {
-      this.vimCaretEl.hidden = true;
-      return;
-    }
+    var blockActive = !!(this.vimEnabled && this.vim && this.vim.mode !== "insert");
+    this.textareaEl.classList.toggle("is-vim-block", blockActive);
+
+    var span = this._renderHighlight(this.textareaEl.value, this._currentLang);
+    if (!span) return;
+
     var ta = this.textareaEl;
-    var lc = this.vim.getLineCol();
-    var lines = (ta.value || "").split("\n");
-    var lineText = lines[lc.line] || "";
-    var vcol = 0;
-    for (var i = 0; i < Math.min(lc.col, lineText.length); i++) {
-      if (lineText.charAt(i) === "\t") vcol += 2 - (vcol % 2);
-      else vcol += 1;
-    }
-    var lh = parseFloat(getComputedStyle(ta).lineHeight) || (12.5 * 1.55);
-    var pad = 12;
-    var caretTop = pad + lc.line * lh;
     if (ta.clientHeight > 0) {
-      if (caretTop < ta.scrollTop + pad) {
-        ta.scrollTop = Math.max(0, caretTop - pad);
-        this._syncScroll();
-      } else if (caretTop + lh > ta.scrollTop + ta.clientHeight - pad) {
-        ta.scrollTop = Math.max(0, caretTop + lh - ta.clientHeight + pad);
-        this._syncScroll();
+      var pad = 12;
+      var top = span.offsetTop;
+      var h = span.offsetHeight || 20;
+      if (top < ta.scrollTop + pad) {
+        ta.scrollTop = Math.max(0, top - pad);
+      } else if (top + h > ta.scrollTop + ta.clientHeight - pad) {
+        ta.scrollTop = Math.max(0, top + h - ta.clientHeight + pad);
       }
     }
-    this.vimCaretEl.hidden = false;
-    this.vimCaretEl.style.left = "calc(12px + " + vcol + "ch - " + ta.scrollLeft + "px)";
-    this.vimCaretEl.style.top = (caretTop - ta.scrollTop) + "px";
+    this._syncScroll();
   };
 
   Editor.prototype._syncVimUI = function () {
@@ -1185,6 +1245,7 @@
   };
 
   Editor.prototype._handleTextareaKeyDown = function (e) {
+    if (e.isComposing || e.keyCode === 229) return;
     var key = e.key;
     var ta = this.textareaEl;
 
