@@ -334,6 +334,7 @@
     this.onOpenEditor = opts.onOpenEditor || null;
     this.onCommandRan = opts.onCommandRan || null;
     this.onModeChange = opts.onModeChange || null;
+    this.onOpenClusterModal = opts.onOpenClusterModal || null;
 
     this.history = loadHistory();
     this.historyIdx = this.history.length;
@@ -560,9 +561,12 @@
       var st = this._getBridgeState();
       if (st === "disconnected" || st === "error") {
         this.appendOutput(
-          "Switched to Real Cluster Bridge (currently disconnected). Connect via Cluster Mode or run `python3 tools/bridge.py` locally.",
+          "Switched to Real Cluster Bridge (currently disconnected). Opening cluster setup…",
           "info"
         );
+        if (typeof this.onOpenClusterModal === "function") {
+          this.onOpenClusterModal();
+        }
       }
     }
 

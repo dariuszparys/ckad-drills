@@ -146,8 +146,9 @@
     var solvedTotal = ctx.allDrills.filter(function (d) { return /clean|helped/.test(ctx.statusOf(d.id)); }).length;
     var cleanTotal = ctx.allDrills.filter(function (d) { return ctx.statusOf(d.id) === "clean"; }).length;
     var bridgeMode = CKAD.bridge && CKAD.bridge.getMode ? CKAD.bridge.getMode() : "sandbox";
-    var bridgeInfo = CKAD.bridge && CKAD.bridge.getStatus ? CKAD.bridge.getStatus() : null;
-    var bridgeState = bridgeInfo && typeof bridgeInfo === "object" ? bridgeInfo.state : (bridgeInfo || "connected");
+    var bridgeInfo = CKAD.bridge && CKAD.bridge.getStatusInfo ? CKAD.bridge.getStatusInfo() : null;
+    var bridgeState = bridgeInfo ? bridgeInfo.state : "disconnected";
+    var bridgeCtx = bridgeInfo && bridgeInfo.clusterInfo && bridgeInfo.clusterInfo.context ? bridgeInfo.clusterInfo.context : "";
 
     var recLabel = rec && rec.drill ? (rec.drill.chapter.mock ? "Task " + rec.drill.id.slice(5) : rec.drill.id) : "";
 
@@ -164,7 +165,9 @@
         : "") +
       '<a class="btn-tonal" href="#/ch/mock-exam">⏱ 2-Hour Mock Exam</a>' +
       '<button class="btn-outlined" type="button" data-open-cluster>' +
-      (bridgeMode === "bridge" && bridgeState === "connected" ? "🔗 Real Cluster Connected" : "⚡ Browser Sandbox Active") +
+      (bridgeMode === "bridge" && bridgeState === "connected"
+        ? "🔗 Real Cluster" + (bridgeCtx ? ": " + esc(bridgeCtx) : " Connected")
+        : "🐳 Connect Docker / K8s Cluster") +
       "</button>" +
       "</div>" +
       (rec && rec.reason ? '<p class="muted small" style="margin:10px 0 0">Recommended because: <strong>' + esc(rec.reason) + "</strong></p>" : "") +
@@ -582,111 +585,389 @@
   }
 
   // ---------- 4. Cluster Mode Modal ----------
+  var clusterPollTimer = null;
+
+  function shellQuote(s) {
+    return "'" + String(s == null ? "" : s).replace(/'/g, "'\"'\"'") + "'";
+  }
+
   function closeClusterModal() {
+    if (clusterPollTimer) {
+      clearInterval(clusterPollTimer);
+      clusterPollTimer = null;
+    }
     var root = document.getElementById("cluster-modal-root");
     if (root) root.innerHTML = "";
   }
 
-  function openClusterModal(ctx) {
+  function openClusterModal(ctx, initialTab) {
+    closeClusterModal();
     var root = document.getElementById("cluster-modal-root");
     if (!root) return;
     var bridge = CKAD.bridge;
     var mode = bridge && bridge.getMode ? bridge.getMode() : "sandbox";
-    var statusObj = bridge && bridge.getStatus ? bridge.getStatus() : null;
-    var status = statusObj && typeof statusObj === "object" ? statusObj.state : (statusObj || "disconnected");
+    var statusInfo = bridge && bridge.getStatusInfo ? bridge.getStatusInfo() : null;
+    var status = statusInfo ? statusInfo.state : (bridge && bridge.getStatus ? bridge.getStatus() : "disconnected");
     var codespacesUrl = (bridge && bridge.getCodespacesUrl && bridge.getCodespacesUrl()) || "https://codespaces.new/dariuszparys/ckad-drills";
-    var defaultWs = (statusObj && typeof statusObj === "object" && statusObj.url) || (bridge && bridge.getUrl && bridge.getUrl()) || "ws://127.0.0.1:8766/ws";
+    var defaultWs = (statusInfo && statusInfo.url) || (bridge && bridge.getUrl && bridge.getUrl()) || "ws://127.0.0.1:8766/ws";
+    var baseUrl = (bridge && bridge.getSiteBaseUrl && bridge.getSiteBaseUrl()) || "https://dariuszparys.github.io/ckad-drills";
 
-    root.innerHTML =
-      '<div class="overlay-backdrop" role="dialog" aria-modal="true" aria-label="Cluster Connection Mode">' +
-      '<div class="modal-card">' +
-      '<div class="modal-head">' +
-      "<h2>⎈ Cluster Execution Mode</h2>" +
-      '<button class="icon-btn" type="button" data-close-modal aria-label="Close">✕</button>' +
-      "</div>" +
-      '<div class="modal-body">' +
-      '<div class="cluster-opt' + (mode === "sandbox" ? " active" : "") + '">' +
-      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
-      "<strong>⚡ Instant Browser Sandbox (Default)</strong>" +
-      (mode === "sandbox" ? '<span class="review-tag" style="background:var(--md-sys-color-ok-container);color:var(--md-sys-color-on-ok-container)">Active</span>' : "") +
-      "</div>" +
-      '<p class="small" style="margin:6px 0 10px">Zero-install simulated 2-node Kubernetes v1.37 cluster running 100% locally in your browser. Supports kubectl, helm, docker/podman, YAML editing, live visualizer, and instant auto-grading across all 97 drills.</p>' +
-      (mode !== "sandbox" ? '<button class="btn-primary" type="button" data-use-sandbox>Switch to Browser Sandbox</button>' : "") +
-      "</div>" +
-      '<div class="cluster-opt' + (mode === "bridge" ? " active" : "") + '">' +
-      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
-      "<strong>🔗 Real Cluster via Bridge</strong>" +
-      '<span class="small muted">Status: <strong>' + esc(status) + "</strong></span>" +
-      "</div>" +
-      '<p class="small" style="margin:6px 0 8px">Run commands against a real kind or minikube cluster in GitHub Codespaces or on your laptop.</p>' +
-      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">' +
-      '<a class="btn-tonal" href="' + esc(codespacesUrl) + '" target="_blank" rel="noopener">☁ Open in GitHub Codespaces</a>' +
-      "</div>" +
-      '<div class="small" style="font-weight:600;margin-bottom:4px">Or start the local WebSocket bridge in this repo:</div>' +
-      ctx.codeBlock("python3 tools/bridge.py --port 8766", "bash") +
-      '<div class="ws-row">' +
-      '<input id="bridge-ws-url" type="text" value="' + esc(defaultWs) + '" aria-label="Bridge WebSocket URL">' +
-      '<button class="btn-primary" type="button" data-connect-bridge>Connect</button>' +
-      (mode === "bridge" ? '<button class="btn-outlined" type="button" data-disconnect-bridge>Disconnect</button>' : "") +
-      "</div>" +
-      "</div>" +
-      "</div>" +
-      "</div>" +
-      "</div>";
+    var state = {
+      tab: initialTab || (mode === "bridge" ? "existing" : "docker"),
+      dockerStrategy: "auto", // "auto" | "kind"
+      port: "8766",
+      context: "",
+      kubeconfig: "",
+      wsUrl: defaultWs,
+      detected: (statusInfo && statusInfo.clusterInfo) || null
+    };
 
-    var backdrop = root.querySelector(".overlay-backdrop");
-    root.addEventListener("click", function (e) {
-      if (e.target === backdrop || e.target.closest("[data-close-modal]")) {
-        closeClusterModal();
-        return;
+    function currentWsUrl() {
+      var portNum = parseInt(state.port, 10);
+      if (state.wsUrl && state.wsUrl !== defaultWs) return state.wsUrl;
+      if (portNum > 0 && portNum <= 65535) return "ws://127.0.0.1:" + portNum + "/ws";
+      return defaultWs;
+    }
+
+    function buildSetupCommand(forMode) {
+      var cleanBase = baseUrl.replace(/\/+$/, "");
+      var flags = ["--mode", forMode];
+      if (forMode === "docker" && state.dockerStrategy === "kind") {
+        flags.push("--kind");
       }
-      var copyBtn = e.target.closest("button.copy");
-      if (copyBtn && ctx.copy) {
-        ctx.copy(copyBtn);
-        return;
+      if (forMode === "existing" && state.context.trim()) {
+        flags.push("--context", shellQuote(state.context.trim()));
       }
-      if (e.target.closest("[data-use-sandbox]")) {
-        if (bridge && bridge.setMode) bridge.setMode("sandbox");
+      if (forMode === "existing" && state.kubeconfig.trim()) {
+        flags.push("--kubeconfig", shellQuote(state.kubeconfig.trim()));
+      }
+      var portTrim = state.port.trim();
+      if (portTrim && portTrim !== "8766") {
+        flags.push("--port", shellQuote(portTrim));
+      }
+      if (cleanBase && cleanBase.indexOf("http") === 0 && cleanBase.indexOf("127.0.0.1") === -1 && cleanBase.indexOf("localhost") === -1) {
+        flags.push("--base-url", shellQuote(cleanBase));
+      }
+      var scriptUrl = (cleanBase && cleanBase.indexOf("http") === 0 ? cleanBase : "https://dariuszparys.github.io/ckad-drills") + "/tools/connect-cluster.sh";
+      return "curl -fsSL " + shellQuote(scriptUrl) + " | bash -s -- " + flags.join(" ");
+    }
+
+    function renderLiveBoxHtml() {
+      var info = state.detected;
+      var wsTarget = currentWsUrl();
+      var httpTarget = (bridge && bridge.httpUrlFromWs) ? bridge.httpUrlFromWs(wsTarget) : "http://127.0.0.1:8766";
+      if (info) {
+        var nodeCount = Array.isArray(info.nodes) ? info.nodes.length : 0;
+        var ctxOptions = (info.contexts || []).map(function (c) {
+          return '<option value="' + esc(c) + '"' + (c === info.context ? " selected" : "") + ">" + esc(c) + "</option>";
+        }).join("");
+        return (
+          '<div class="cluster-live-box is-ready">' +
+          '<div style="min-width:0;flex:1">' +
+          '<div style="font-weight:700;font-size:13px">● Local Bridge Ready (' + esc(httpTarget) + ")</div>" +
+          '<div class="small" style="margin-top:2px">' +
+          "Context: <strong>" + esc(info.context || "unknown") + "</strong>" +
+          (info.k8sVersion ? " · " + esc(info.k8sVersion) : "") +
+          " · " + nodeCount + " node" + (nodeCount === 1 ? "" : "s") +
+          "</div>" +
+          (ctxOptions
+            ? '<div class="cluster-ctx-row"><span class="small" style="font-weight:600">Context:</span>' +
+              '<select id="cluster-ctx-select" aria-label="Switch Kubernetes context">' + ctxOptions + "</select></div>"
+            : "") +
+          "</div>" +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+          '<button class="btn-primary" type="button" data-connect-detected>' +
+          (mode === "bridge" && status === "connected" ? "Reconnect" : "Connect Now") +
+          "</button>" +
+          (mode === "bridge" ? '<button class="btn-outlined" type="button" data-disconnect-bridge>Disconnect</button>' : "") +
+          "</div>" +
+          "</div>"
+        );
+      }
+      return (
+        '<div class="cluster-live-box is-waiting">' +
+        '<div class="small muted">Waiting for local bridge on <code>' + esc(httpTarget) + "</code>… Run the command above in your terminal, then click Connect.</div>" +
+        '<button class="btn-outlined" type="button" data-probe-bridge>Probe Now</button>' +
+        "</div>"
+      );
+    }
+
+    function renderTabBody() {
+      if (state.tab === "sandbox") {
+        return (
+          '<div class="cluster-opt' + (mode === "sandbox" ? " active" : "") + '">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+          "<strong>⚡ Instant Browser Sandbox (Default)</strong>" +
+          (mode === "sandbox" ? '<span class="review-tag" style="background:var(--md-sys-color-ok-container);color:var(--md-sys-color-on-ok-container)">Active</span>' : "") +
+          "</div>" +
+          '<p class="small" style="margin:6px 0 10px">Zero-install simulated 2-node Kubernetes v1.37 cluster running 100% locally in your browser. Supports kubectl, helm, docker/podman, Vim editing, live visualizer, and instant auto-grading across all 97 drills.</p>' +
+          (mode !== "sandbox" ? '<button class="btn-primary" type="button" data-use-sandbox>Switch to Browser Sandbox</button>' : "") +
+          "</div>"
+        );
+      }
+
+      if (state.tab === "codespaces") {
+        return (
+          '<div class="cluster-opt">' +
+          "<strong>☁ 1-Click GitHub Codespaces</strong>" +
+          '<p class="small" style="margin:6px 0 10px">Opens a cloud devcontainer with Docker, a 2-node <code>kind</code> cluster (Calico CNI + metrics-server + ingress-nginx), <code>kubectl</code>, <code>helm</code>, and the WebSocket bridge pre-started.</p>' +
+          '<a class="btn-primary" href="' + esc(codespacesUrl) + '" target="_blank" rel="noopener">Open in GitHub Codespaces</a>' +
+          "</div>"
+        );
+      }
+
+      var isDocker = state.tab === "docker";
+      var cmd = buildSetupCommand(isDocker ? "docker" : "existing");
+      var customWsHtml =
+        '<details style="margin-top:10px">' +
+        '<summary class="small muted" style="cursor:pointer">Custom / Remote Bridge WebSocket URL</summary>' +
+        '<div class="ws-row">' +
+        '<input id="bridge-ws-url" type="text" value="' + esc(currentWsUrl()) + '" aria-label="Bridge WebSocket URL">' +
+        '<button class="btn-primary" type="button" data-connect-bridge>Connect</button>' +
+        (mode === "bridge" ? '<button class="btn-outlined" type="button" data-disconnect-bridge>Disconnect</button>' : "") +
+        "</div>" +
+        "</details>";
+
+      if (isDocker) {
+        return (
+          '<div class="cluster-opt' + (mode === "bridge" ? " active" : "") + '">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+          "<strong>🐳 Connect Local Docker as a Kubernetes Cluster</strong>" +
+          '<span class="small muted">Status: <strong>' + esc(status) + "</strong></span>" +
+          "</div>" +
+          '<p class="small" style="margin:6px 0 8px">Uses your local Docker Desktop / OrbStack / Docker Engine — either an active Docker Kubernetes context or a fresh 2-node <code>kind</code> cluster with Calico CNI.</p>' +
+          '<div class="cluster-choice-row">' +
+          '<button type="button" class="cluster-choice' + (state.dockerStrategy === "auto" ? " is-active" : "") + '" data-docker-strategy="auto">' +
+          '<div style="font-weight:700;font-size:12.5px">Auto-detect Docker K8s</div>' +
+          '<div class="muted small">Uses Docker Desktop / OrbStack / kind if running, else creates kind</div>' +
+          "</button>" +
+          '<button type="button" class="cluster-choice' + (state.dockerStrategy === "kind" ? " is-active" : "") + '" data-docker-strategy="kind">' +
+          '<div style="font-weight:700;font-size:12.5px">Create 2-node kind (Calico)</div>' +
+          '<div class="muted small">Matches the 2-node + NetworkPolicy exam cluster in Docker</div>' +
+          "</button>" +
+          "</div>" +
+          '<div class="cluster-form-grid">' +
+          '<div class="cluster-field"><label for="cluster-port-input">Bridge Port</label><input id="cluster-port-input" type="text" value="' + esc(state.port) + '"></div>' +
+          "</div>" +
+          '<div class="small" style="font-weight:600;margin-bottom:4px">Run this one-line setup in your local terminal (no git clone needed):</div>' +
+          '<div id="cluster-cmd-box">' + ctx.codeBlock(cmd, "bash") + "</div>" +
+          '<div class="cluster-actions-row">' +
+          '<button class="btn-tonal" type="button" data-download-script="docker">⬇ Download setup script (ckad-connect.sh)</button>' +
+          "</div>" +
+          '<div id="cluster-live-wrap">' + renderLiveBoxHtml() + "</div>" +
+          '<p class="muted small" style="margin:8px 0 0">Browser note: Chromium &amp; Firefox connect directly from HTTPS to <code>ws://127.0.0.1</code>. In Safari, open <code>http://127.0.0.1:' + esc(state.port || "8766") + "</code> once the bridge starts.</p>" +
+          customWsHtml +
+          "</div>"
+        );
+      }
+
+      return (
+        '<div class="cluster-opt' + (mode === "bridge" ? " active" : "") + '">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+        "<strong>⎈ Connect Any Existing Kubernetes Cluster</strong>" +
+        '<span class="small muted">Status: <strong>' + esc(status) + "</strong></span>" +
+        "</div>" +
+        '<p class="small" style="margin:6px 0 8px">Connect minikube, k3s, kind, Docker Desktop, OrbStack, or any remote kubeconfig context (EKS, GKE, AKS, homelab).</p>' +
+        '<div class="cluster-form-grid">' +
+        '<div class="cluster-field"><label for="cluster-ctx-input">Context (optional)</label><input id="cluster-ctx-input" type="text" placeholder="current context" value="' + esc(state.context) + '"></div>' +
+        '<div class="cluster-field"><label for="cluster-kc-input">Kubeconfig path (optional)</label><input id="cluster-kc-input" type="text" placeholder="~/.kube/config" value="' + esc(state.kubeconfig) + '"></div>' +
+        '<div class="cluster-field"><label for="cluster-port-input">Bridge Port</label><input id="cluster-port-input" type="text" value="' + esc(state.port) + '"></div>' +
+        "</div>" +
+        '<div class="small" style="font-weight:600;margin-bottom:4px">Run this in your local terminal to bridge your cluster:</div>' +
+        '<div id="cluster-cmd-box">' + ctx.codeBlock(cmd, "bash") + "</div>" +
+        '<div class="cluster-actions-row">' +
+        '<button class="btn-tonal" type="button" data-download-script="existing">⬇ Download setup script (ckad-connect.sh)</button>' +
+        "</div>" +
+        '<div id="cluster-live-wrap">' + renderLiveBoxHtml() + "</div>" +
+        '<p class="muted small" style="margin:8px 0 0">Browser note: Chromium &amp; Firefox connect directly from HTTPS to <code>ws://127.0.0.1</code>. In Safari, open <code>http://127.0.0.1:' + esc(state.port || "8766") + "</code> once the bridge starts.</p>" +
+        customWsHtml +
+        "</div>"
+      );
+    }
+
+    function renderModal() {
+      root.innerHTML =
+        '<div class="overlay-backdrop" role="dialog" aria-modal="true" aria-label="Cluster Connection Mode">' +
+        '<div class="modal-card">' +
+        '<div class="modal-head">' +
+        "<h2>⎈ Cluster Execution Mode</h2>" +
+        '<button class="icon-btn" type="button" data-close-modal aria-label="Close">✕</button>' +
+        "</div>" +
+        '<div class="modal-body">' +
+        '<div class="cluster-tabs" role="tablist">' +
+        '<button type="button" class="cluster-tab' + (state.tab === "sandbox" ? " is-active" : "") + '" data-cluster-tab="sandbox">⚡ Sandbox</button>' +
+        '<button type="button" class="cluster-tab' + (state.tab === "docker" ? " is-active" : "") + '" data-cluster-tab="docker">🐳 Local Docker → K8s</button>' +
+        '<button type="button" class="cluster-tab' + (state.tab === "existing" ? " is-active" : "") + '" data-cluster-tab="existing">⎈ Any K8s Cluster</button>' +
+        '<button type="button" class="cluster-tab' + (state.tab === "codespaces" ? " is-active" : "") + '" data-cluster-tab="codespaces">☁ Codespaces</button>' +
+        "</div>" +
+        '<div id="cluster-tab-body">' + renderTabBody() + "</div>" +
+        "</div>" +
+        "</div>" +
+        "</div>";
+
+      var backdrop = root.querySelector(".overlay-backdrop");
+      var tabBodyEl = root.querySelector("#cluster-tab-body");
+
+      function updateCommandOnly() {
+        var box = root.querySelector("#cluster-cmd-box");
+        if (box) {
+          box.innerHTML = ctx.codeBlock(buildSetupCommand(state.tab === "docker" ? "docker" : "existing"), "bash");
+        }
+      }
+
+      function updateLiveBox() {
+        var wrap = root.querySelector("#cluster-live-wrap");
+        if (wrap) wrap.innerHTML = renderLiveBoxHtml();
+      }
+
+      function runProbe() {
+        if (!bridge || !bridge.probeUrl) return;
+        bridge.probeUrl(currentWsUrl()).then(function (info) {
+          if (!document.getElementById("cluster-live-wrap")) return;
+          state.detected = info;
+          updateLiveBox();
+        });
+      }
+
+      function connectWs(targetUrl) {
+        if (!bridge || !bridge.connect) {
+          showToast("Bridge client not available", "error");
+          return;
+        }
+        if (bridge.setMode) bridge.setMode("bridge");
+        Promise.resolve(bridge.connect(targetUrl))
+          .then(function () {
+            if (ctx.onClusterModeChange) ctx.onClusterModeChange();
+            showToast("Connected to cluster bridge", "ok");
+          })
+          .catch(function (err) {
+            if (ctx.onClusterModeChange) ctx.onClusterModeChange();
+            showToast("Bridge connection failed: " + (err && err.message ? err.message : "check server"), "error");
+          });
         if (ctx.onClusterModeChange) ctx.onClusterModeChange();
+        showToast("Connecting to cluster bridge at " + targetUrl + "…");
         closeClusterModal();
-        showToast("Switched to Browser Sandbox", "ok");
-        return;
       }
-      if (e.target.closest("[data-connect-bridge]")) {
-        var url = root.querySelector("#bridge-ws-url").value.trim();
-        if (bridge && bridge.connect) {
-          if (bridge.setMode) bridge.setMode("bridge");
-          Promise.resolve(bridge.connect(url))
-            .then(function () {
+
+      backdrop.addEventListener("input", function (e) {
+        if (e.target.id === "cluster-port-input") {
+          state.port = e.target.value;
+          updateCommandOnly();
+          var wsIn = root.querySelector("#bridge-ws-url");
+          if (wsIn) wsIn.value = currentWsUrl();
+        } else if (e.target.id === "cluster-ctx-input") {
+          state.context = e.target.value;
+          updateCommandOnly();
+        } else if (e.target.id === "cluster-kc-input") {
+          state.kubeconfig = e.target.value;
+          updateCommandOnly();
+        } else if (e.target.id === "bridge-ws-url") {
+          state.wsUrl = e.target.value;
+        }
+      });
+
+      backdrop.addEventListener("change", function (e) {
+        if (e.target.id === "cluster-ctx-select" && bridge && bridge.switchContext) {
+          var nextCtx = e.target.value;
+          bridge.switchContext(nextCtx)
+            .then(function (info) {
+              state.detected = info;
+              updateLiveBox();
               if (ctx.onClusterModeChange) ctx.onClusterModeChange();
-              showToast("Connected to cluster bridge", "ok");
+              showToast("Switched context to " + nextCtx, "ok");
             })
             .catch(function (err) {
-              if (ctx.onClusterModeChange) ctx.onClusterModeChange();
-              showToast("Bridge connection failed: " + (err && err.message ? err.message : "check server"), "error");
+              showToast("Context switch failed: " + (err && err.message ? err.message : "error"), "error");
             });
-          if (ctx.onClusterModeChange) ctx.onClusterModeChange();
-          showToast("Connecting to cluster bridge at " + url + "…");
-          closeClusterModal();
-        } else {
-          showToast("Bridge client not available", "error");
         }
-        return;
-      }
-      if (e.target.closest("[data-disconnect-bridge]")) {
-        if (bridge && bridge.disconnect) bridge.disconnect();
-        if (bridge && bridge.setMode) bridge.setMode("sandbox");
-        if (ctx.onClusterModeChange) ctx.onClusterModeChange();
-        closeClusterModal();
-        showToast("Disconnected bridge; using Browser Sandbox");
-      }
-    });
-    root.addEventListener("keydown", function (e) {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeClusterModal();
-      }
-    });
+      });
+
+      backdrop.addEventListener("click", function (e) {
+        if (e.target === backdrop || e.target.closest("[data-close-modal]")) {
+          closeClusterModal();
+          return;
+        }
+        var tabBtn = e.target.closest("[data-cluster-tab]");
+        if (tabBtn) {
+          state.tab = tabBtn.dataset.clusterTab;
+          root.querySelectorAll("[data-cluster-tab]").forEach(function (b) {
+            b.classList.toggle("is-active", b.dataset.clusterTab === state.tab);
+          });
+          tabBodyEl.innerHTML = renderTabBody();
+          if (state.tab === "docker" || state.tab === "existing") runProbe();
+          return;
+        }
+        var stratBtn = e.target.closest("[data-docker-strategy]");
+        if (stratBtn) {
+          state.dockerStrategy = stratBtn.dataset.dockerStrategy;
+          tabBodyEl.innerHTML = renderTabBody();
+          return;
+        }
+        var copyBtn = e.target.closest("button.copy");
+        if (copyBtn && ctx.copy) {
+          ctx.copy(copyBtn);
+          return;
+        }
+        var dlBtn = e.target.closest("[data-download-script]");
+        if (dlBtn) {
+          var cmdLine = buildSetupCommand(dlBtn.dataset.downloadScript);
+          var content = "#!/usr/bin/env bash\nset -euo pipefail\n" + cmdLine + "\n";
+          var blob = new Blob([content], { type: "text/x-shellscript" });
+          var a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = "ckad-connect.sh";
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(function () {
+            URL.revokeObjectURL(a.href);
+            a.remove();
+          }, 0);
+          showToast("Downloaded ckad-connect.sh", "ok");
+          return;
+        }
+        if (e.target.closest("[data-probe-bridge]")) {
+          runProbe();
+          return;
+        }
+        if (e.target.closest("[data-connect-detected]")) {
+          connectWs(currentWsUrl());
+          return;
+        }
+        if (e.target.closest("[data-use-sandbox]")) {
+          if (bridge && bridge.setMode) bridge.setMode("sandbox");
+          if (ctx.onClusterModeChange) ctx.onClusterModeChange();
+          closeClusterModal();
+          showToast("Switched to Browser Sandbox", "ok");
+          return;
+        }
+        if (e.target.closest("[data-connect-bridge]")) {
+          var urlInput = root.querySelector("#bridge-ws-url");
+          connectWs((urlInput && urlInput.value.trim()) || currentWsUrl());
+          return;
+        }
+        if (e.target.closest("[data-disconnect-bridge]")) {
+          if (bridge && bridge.disconnect) bridge.disconnect();
+          if (bridge && bridge.setMode) bridge.setMode("sandbox");
+          if (ctx.onClusterModeChange) ctx.onClusterModeChange();
+          closeClusterModal();
+          showToast("Disconnected bridge; using Browser Sandbox");
+        }
+      });
+
+      backdrop.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeClusterModal();
+        }
+      });
+
+      if (state.tab === "docker" || state.tab === "existing") runProbe();
+      clusterPollTimer = setInterval(function () {
+        if (state.tab === "docker" || state.tab === "existing") runProbe();
+      }, 2500);
+    }
+
+    renderModal();
   }
 
   // ---------- 5. Mock Exam Report ----------

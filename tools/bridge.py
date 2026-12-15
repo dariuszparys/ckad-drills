@@ -18,6 +18,7 @@ import mimetypes
 import os
 import pty
 import select
+import shutil
 import signal
 import struct
 import subprocess
@@ -133,12 +134,104 @@ def set_pty_size(fd: int, cols: int, rows: int) -> None:
         pass
 
 
+def _kubectl_env(kubeconfig: str | None) -> dict[str, str]:
+    env = os.environ.copy()
+    ckad_bin = str(Path.home() / ".ckad-drills" / "bin")
+    if os.path.isdir(ckad_bin):
+        cur_path = env.get("PATH", "")
+        if ckad_bin not in cur_path.split(os.pathsep):
+            env["PATH"] = ckad_bin + (os.pathsep + cur_path if cur_path else "")
+    if kubeconfig:
+        env["KUBECONFIG"] = kubeconfig
+    return env
+
+
+def _run_short(cmd: list[str], env: dict[str, str], timeout: float = 2.5) -> tuple[int, str]:
+    try:
+        res = subprocess.run(
+            cmd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout,
+            shell=False,
+        )
+        return res.returncode, (res.stdout or "").strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+
+
+def collect_cluster_info(kubeconfig: str | None = None, pinned_context: str | None = None) -> dict:
+    env = _kubectl_env(kubeconfig)
+    docker_available = False
+    if shutil.which("docker", path=env.get("PATH")):
+        rc, _ = _run_short(["docker", "info"], env, timeout=2.5)
+        docker_available = rc == 0
+
+    kubectl_bin = shutil.which("kubectl", path=env.get("PATH"))
+    if not kubectl_bin:
+        return {
+            "context": pinned_context or "",
+            "contexts": [],
+            "nodes": [],
+            "k8sVersion": "",
+            "dockerAvailable": docker_available,
+        }
+
+    rc_ctx, current_ctx = _run_short([kubectl_bin, "config", "current-context"], env)
+    active_ctx = current_ctx if rc_ctx == 0 and current_ctx else (pinned_context or "")
+
+    rc_ctxs, raw_ctxs = _run_short([kubectl_bin, "config", "get-contexts", "-o", "name"], env)
+    contexts = [line.strip() for line in raw_ctxs.splitlines() if line.strip()] if rc_ctxs == 0 else []
+
+    nodes = []
+    k8s_version = ""
+    if active_ctx:
+        rc_nodes, raw_nodes = _run_short(
+            [kubectl_bin, "--context", active_ctx, "get", "nodes", "-o", "json", "--request-timeout=2s"],
+            env,
+            timeout=2.5,
+        )
+        if rc_nodes == 0 and raw_nodes:
+            try:
+                node_list = json.loads(raw_nodes)
+                for item in node_list.get("items", []):
+                    meta = item.get("metadata") or {}
+                    status = item.get("status") or {}
+                    info = status.get("nodeInfo") or {}
+                    if not k8s_version and info.get("kubeletVersion"):
+                        k8s_version = str(info.get("kubeletVersion"))
+                    ready = "Unknown"
+                    for cond in status.get("conditions", []):
+                        if cond.get("type") == "Ready":
+                            ready = "Ready" if cond.get("status") == "True" else "NotReady"
+                            break
+                    nodes.append({
+                        "name": meta.get("name", ""),
+                        "status": ready,
+                        "version": info.get("kubeletVersion", ""),
+                    })
+            except json.JSONDecodeError:
+                pass
+
+    return {
+        "context": active_ctx,
+        "contexts": contexts,
+        "nodes": nodes,
+        "k8sVersion": k8s_version,
+        "dockerAvailable": docker_available,
+    }
+
+
 class BridgeHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, server_address, RequestHandlerClass, root_dir: Path):
+    def __init__(self, server_address, RequestHandlerClass, root_dir: Path, kubeconfig: str | None = None, context: str | None = None):
         self.root_dir = root_dir.resolve()
+        self.kubeconfig = kubeconfig
+        self.pinned_context = context
         super().__init__(server_address, RequestHandlerClass)
 
 
@@ -149,19 +242,35 @@ class BridgeHandler(BaseHTTPRequestHandler):
         # Keep terminal logs concise
         sys.stderr.write(f"[bridge] {self.address_string()} - {format % args}\n")
 
+    def _send_cors_headers(self) -> None:
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+
+    def _send_json(self, code: int, payload_obj: dict) -> None:
+        body = json.dumps(payload_obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self._send_cors_headers()
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self._send_cors_headers()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         req_path = unquote(parsed.path)
 
         if req_path == "/healthz":
-            body = json.dumps({"ok": True, "service": "ckad-bridge", "ws": "/ws"}).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
+            info = collect_cluster_info(self.server.kubeconfig, self.server.pinned_context)
+            self._send_json(200, {"ok": True, "service": "ckad-bridge", "ws": "/ws", **info})
             return
 
         if req_path == "/ws":
@@ -169,6 +278,51 @@ class BridgeHandler(BaseHTTPRequestHandler):
             return
 
         self._serve_static(req_path)
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        req_path = unquote(parsed.path)
+
+        if req_path != "/api/context":
+            self._send_json(404, {"ok": False, "error": "Not Found"})
+            return
+
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            length = 0
+        raw = self.rfile.read(min(max(length, 0), 65536)) if length > 0 else b"{}"
+        try:
+            data = json.loads(raw.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+            return
+
+        ctx_name = str(data.get("context") or "").strip() if isinstance(data, dict) else ""
+        if not ctx_name:
+            self._send_json(400, {"ok": False, "error": "Missing context name"})
+            return
+
+        env = _kubectl_env(self.server.kubeconfig)
+        kubectl_bin = shutil.which("kubectl", path=env.get("PATH"))
+        if not kubectl_bin:
+            self._send_json(500, {"ok": False, "error": "kubectl not found on PATH"})
+            return
+
+        rc_list, raw_ctxs = _run_short([kubectl_bin, "config", "get-contexts", "-o", "name"], env)
+        valid_contexts = {c.strip() for c in raw_ctxs.splitlines() if c.strip()} if rc_list == 0 else set()
+        if ctx_name not in valid_contexts:
+            self._send_json(400, {"ok": False, "error": f"Unknown context: {ctx_name}"})
+            return
+
+        rc_use, _ = _run_short([kubectl_bin, "config", "use-context", "--", ctx_name], env)
+        if rc_use != 0:
+            self._send_json(500, {"ok": False, "error": f"Failed to switch context to {ctx_name}"})
+            return
+
+        self.server.pinned_context = ctx_name
+        info = collect_cluster_info(self.server.kubeconfig, ctx_name)
+        self._send_json(200, {"ok": True, **info})
 
     def _serve_static(self, req_path: str) -> None:
         root: Path = self.server.root_dir
@@ -184,6 +338,25 @@ class BridgeHandler(BaseHTTPRequestHandler):
             target = target / "index.html"
 
         if not target.is_file():
+            if rel == "index.html":
+                html = (
+                    "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
+                    "<title>CKAD Drills Bridge</title>"
+                    "<style>body{font-family:system-ui,sans-serif;max-width:620px;margin:48px auto;padding:0 20px;line-height:1.55}"
+                    "code{background:#f1f3f8;padding:2px 6px;border-radius:4px}</style></head><body>"
+                    "<h1>CKAD Drills WebSocket Bridge is running</h1>"
+                    "<p>Your local shell &amp; Kubernetes bridge is listening on <code>/ws</code>.</p>"
+                    "<p>Return to <a href='https://dariuszparys.github.io/ckad-drills/'>CKAD Drills</a> "
+                    "and click <strong>Connect Now</strong> in the Cluster Connection modal.</p>"
+                    "</body></html>"
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(html)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(html)
+                return
             self.send_error(404, "Not Found")
             return
 
@@ -219,8 +392,13 @@ class BridgeHandler(BaseHTTPRequestHandler):
     def _run_pty_session(self) -> None:
         root: Path = self.server.root_dir
         rcfile = root / "ckad-env.sh"
-        bash_bin = os.environ.get("CKAD_SHELL", "/bin/bash")
-        if not os.path.exists(bash_bin):
+        bash_bin = os.environ.get("CKAD_SHELL", "")
+        if not bash_bin:
+            for candidate in ("/opt/homebrew/bin/bash", "/usr/local/bin/bash", "/bin/bash"):
+                if os.path.exists(candidate):
+                    bash_bin = candidate
+                    break
+        if not bash_bin or not os.path.exists(bash_bin):
             bash_bin = "bash"
 
         argv = [bash_bin, "--rcfile", str(rcfile), "-i"] if rcfile.is_file() else [bash_bin, "-i"]
@@ -235,7 +413,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
-        env = os.environ.copy()
+        env = _kubectl_env(self.server.kubeconfig)
         env.setdefault("TERM", "xterm-256color")
         env.setdefault("COLORTERM", "truecolor")
 
@@ -378,10 +556,20 @@ def main() -> None:
     parser.add_argument("--host", default=default_host, help="Bind host (default: 127.0.0.1, or 0.0.0.0 in Codespaces)")
     parser.add_argument("--port", type=int, default=8766, help="Bind port (default: 8766)")
     parser.add_argument("--root", default=str(default_root), help="Static web root directory")
+    parser.add_argument("--kubeconfig", default=None, help="Optional kubeconfig path to expose to PTY and status")
+    parser.add_argument("--context", default=None, help="Optional pinned kubectl context name")
     args = parser.parse_args()
 
+    if args.kubeconfig:
+        os.environ["KUBECONFIG"] = args.kubeconfig
+    if args.context:
+        env = _kubectl_env(args.kubeconfig)
+        kubectl_bin = shutil.which("kubectl", path=env.get("PATH"))
+        if kubectl_bin:
+            _run_short([kubectl_bin, "config", "use-context", "--", args.context], env)
+
     root_dir = Path(args.root).resolve()
-    server = BridgeHTTPServer((args.host, args.port), BridgeHandler, root_dir)
+    server = BridgeHTTPServer((args.host, args.port), BridgeHandler, root_dir, kubeconfig=args.kubeconfig, context=args.context)
     sys.stderr.write(f"[bridge] Serving {root_dir} at http://{args.host}:{args.port} (WS /ws)\n")
     try:
         server.serve_forever()

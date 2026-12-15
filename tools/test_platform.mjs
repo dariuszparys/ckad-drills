@@ -49,6 +49,9 @@ function loadScriptsIntoVm() {
     'app/js/scenarios-ch07.js',
     'app/js/scenarios-ch08.js',
     'app/js/scenarios-mock.js',
+    'app/js/vim-mode.js',
+    'app/js/editor-ui.js',
+    'app/js/bridge-client.js',
   ];
 
   for (const rel of files) {
@@ -781,6 +784,178 @@ EOF`,
     'mkdir -p /opt/course/exam/16',
     'echo \'curl -s http://shop.example.com/api\' > /opt/course/exam/16/test.sh'
   ]);
+
+  // 7. VimEngine state machine tests
+  await record('VimEngine: motions, deletes, Backspace safety, visual, undo/redo, repeat, Ex & search', () => {
+    const VimEngine = CKAD.ui.VimEngine;
+    assert.ok(VimEngine, 'VimEngine must be attached to CKAD.ui.VimEngine');
+
+    function sendKeys(vim, keys) {
+      let lastRes = null;
+      for (const k of keys) {
+        const ev = typeof k === 'string' ? { key: k } : k;
+        lastRes = vim.handleKey(ev);
+      }
+      return lastRes;
+    }
+
+    // Motions & Backspace in Normal mode (moves left, never deletes)
+    const v1 = new VimEngine({ text: 'alpha beta\ngamma (delta)\nomega' });
+    sendKeys(v1, ['l', 'l', 'w']);
+    assert.equal(v1.text.charAt(v1.cursor), 'b');
+    sendKeys(v1, ['Backspace', 'Backspace']);
+    assert.equal(v1.text, 'alpha beta\ngamma (delta)\nomega');
+    assert.equal(v1.cursor, 4);
+    sendKeys(v1, ['j', 'f', '(', '%']);
+    assert.equal(v1.text.charAt(v1.cursor), ')');
+    sendKeys(v1, ['G', '^']);
+    assert.equal(v1.text.slice(v1.cursor), 'omega');
+    sendKeys(v1, ['g', 'g', '$']);
+    assert.equal(v1.text.charAt(v1.cursor), 'a');
+    assert.equal(v1.getLineCol().line, 0);
+
+    // Delete commands: x, Delete, X, dd, 2dd, D, dw, diw, di"
+    const v2 = new VimEngine({ text: 'name: "nginx"\nline2\nline3\nline4' });
+    sendKeys(v2, ['Delete', 'x']); // removes 'n', 'a'
+    assert.equal(v2.text.split('\n')[0], 'me: "nginx"');
+    sendKeys(v2, ['l', 'X']); // removes ':' before space? cursor at 'e' -> 'm' -> removes 'm'
+    assert.equal(v2.text.split('\n')[0], 'e: "nginx"');
+    sendKeys(v2, ['f', '"', 'l', 'd', 'i', '"']);
+    assert.equal(v2.text.split('\n')[0], 'e: ""');
+    sendKeys(v2, ['u']);
+    assert.equal(v2.text.split('\n')[0], 'e: "nginx"');
+    sendKeys(v2, [{ key: 'r', ctrlKey: true }]);
+    assert.equal(v2.text.split('\n')[0], 'e: ""');
+
+    const v3 = new VimEngine({ text: 'one two three\nfour\nfive\nsix' });
+    sendKeys(v3, ['d', 'w']);
+    assert.equal(v3.text.split('\n')[0], 'two three');
+    sendKeys(v3, ['D']);
+    assert.equal(v3.text.split('\n')[0], '');
+    sendKeys(v3, ['j', '2', 'd', 'd']);
+    assert.equal(v3.text, '\nsix');
+
+    // diw, ci", yy, p, P, >>, <<, J, r, .
+    const v4 = new VimEngine({ text: 'image: "busybox"\n  replicas: 1\nnext' });
+    sendKeys(v4, ['f', 'b', 'c', 'i', '"']);
+    assert.equal(v4.mode, 'insert');
+    v4.syncText(v4.text.slice(0, v4.cursor) + 'alpine' + v4.text.slice(v4.cursor), v4.cursor + 6);
+    sendKeys(v4, ['Escape']);
+    assert.equal(v4.text.split('\n')[0], 'image: "alpine"');
+    sendKeys(v4, ['j', 'y', 'y', 'p']);
+    assert.equal(v4.text.split('\n')[1], '  replicas: 1');
+    assert.equal(v4.text.split('\n')[2], '  replicas: 1');
+    sendKeys(v4, ['>', '>']);
+    assert.equal(v4.text.split('\n')[2], '    replicas: 1');
+    sendKeys(v4, ['.']);
+    assert.equal(v4.text.split('\n')[2], '      replicas: 1');
+    sendKeys(v4, ['<', '<']);
+    assert.equal(v4.text.split('\n')[2], '    replicas: 1');
+    sendKeys(v4, ['0', 'r', 'X']);
+    assert.equal(v4.text.split('\n')[2], 'X   replicas: 1');
+    sendKeys(v4, ['J']);
+    assert.equal(v4.text.split('\n')[2], 'X   replicas: 1 next');
+
+    // Visual & Visual-Line
+    const v5 = new VimEngine({ text: 'abc def\n111\n222\n333' });
+    sendKeys(v5, ['v', 'l', 'l', 'd']);
+    assert.equal(v5.text.split('\n')[0], ' def');
+    sendKeys(v5, ['j', 'V', 'j', 'd']);
+    assert.equal(v5.text, ' def\n333');
+
+    // Ex commands & search
+    const v6 = new VimEngine({ text: 'foo bar\nfoo baz\nend' });
+    sendKeys(v6, [':', '%', 's', '/', 'f', 'o', 'o', '/', 'q', 'u', 'x', '/', 'g', 'Enter']);
+    assert.equal(v6.text, 'qux bar\nqux baz\nend');
+    sendKeys(v6, [':', '3', 'Enter']);
+    assert.equal(v6.getLineCol().line, 2);
+    sendKeys(v6, ['/', 'b', 'a', 'z', 'Enter']);
+    assert.equal(v6.getLineCol().line, 1);
+    const wqRes = sendKeys(v6, [':', 'w', 'q', 'Enter']);
+    assert.equal(wqRes.action && wqRes.action.type, 'write-quit');
+
+    const vDirty = new VimEngine({ text: 'hello' });
+    sendKeys(vDirty, ['x']);
+    const qBlocked = sendKeys(vDirty, [':', 'q', 'Enter']);
+    assert.equal(qBlocked.action, undefined);
+    assert.match(vDirty.statusMsg, /E37/);
+    const qForce = sendKeys(vDirty, [':', 'q', '!', 'Enter']);
+    assert.equal(qForce.action && qForce.action.type, 'force-quit');
+  });
+
+  // 8. Editor syntax highlighter 1:1 character parity tests
+  await record('Editor.highlightCode: 1:1 character parity across YAML, Dockerfile, shell, JSON, Python', () => {
+    const highlightCode = CKAD.ui.Editor && CKAD.ui.Editor.highlightCode;
+    assert.equal(typeof highlightCode, 'function', 'Editor.highlightCode must be exposed');
+
+    function stripHtmlToPlain(html) {
+      return html
+        .replace(/<[^>]+>/g, '')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&amp;/g, '&');
+    }
+
+    const samples = [
+      {
+        lang: 'yaml',
+        text: [
+          '---',
+          '# Pod manifest',
+          'apiVersion: v1',
+          'kind: Pod',
+          'metadata:',
+          '  name: web-pod',
+          '  labels:',
+          '    app: web',
+          'spec:',
+          '  containers:',
+          '  - name: web',
+          '    image: "nginx:1.27"',
+          '    args:',
+          '    - "--port=80"',
+          '    - item',
+          '    resources:',
+          '      requests:',
+          '        cpu: 100m',
+          '        memory: 64Mi',
+          '  restartPolicy: Always'
+        ].join('\n')
+      },
+      {
+        lang: 'dockerfile',
+        text: 'FROM python:3.12-alpine AS build\nWORKDIR /app\nCOPY . .\nRUN --mount=type=cache pip install -r req.txt\nCMD ["python3", "app.py"]'
+      },
+      {
+        lang: 'shell',
+        text: '#!/usr/bin/env bash\nexport do="--dry-run=client -o yaml"\nfor i in 1 2; do echo "$i"; done'
+      },
+      {
+        lang: 'json',
+        text: '{\n  "name": "ckad",\n  "replicas": 2,\n  "enabled": true\n}'
+      },
+      {
+        lang: 'python',
+        text: '# comment\ndef hello(x):\n    print("hi", 42)\n    return True'
+      }
+    ];
+
+    for (const s of samples) {
+      const rendered = stripHtmlToPlain(highlightCode(s.text, s.lang));
+      assert.equal(rendered, s.text, `Character parity mismatch for ${s.lang}`);
+    }
+    // Trailing newline produces trailing space placeholder only (lines count preserved)
+    const withNl = highlightCode('apiVersion: v1\nkind: Pod\n', 'yaml');
+    assert.equal(stripHtmlToPlain(withNl), 'apiVersion: v1\nkind: Pod\n ');
+  });
+
+  // 9. Bridge client helper tests
+  await record('Bridge client: httpUrlFromWs and getSiteBaseUrl helpers', () => {
+    assert.equal(CKAD.bridge.httpUrlFromWs('ws://127.0.0.1:8766/ws'), 'http://127.0.0.1:8766');
+    assert.equal(CKAD.bridge.httpUrlFromWs('wss://demo.app.github.dev/ws'), 'https://demo.app.github.dev');
+    assert.equal(CKAD.bridge.getSiteBaseUrl(), 'https://dariuszparys.github.io/ckad-drills');
+  });
 
   const passed = results.filter((r) => r.pass).length;
   const failed = results.filter((r) => !r.pass).length;

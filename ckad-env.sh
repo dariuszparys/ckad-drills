@@ -23,7 +23,7 @@ else
 fi
 
 # Same vim settings the cheatsheet recommends, without touching ~/.vimrc.
-export VIMINIT='set expandtab tabstop=2 shiftwidth=2 autoindent number | syntax on'
+export VIMINIT='set nocompatible backspace=indent,eol,start expandtab tabstop=2 shiftwidth=2 autoindent number | syntax on'
 
 # kubectl completion, also for `k`. Needs bash 4+ and bash-completion@2:
 #   brew install bash bash-completion@2

@@ -121,21 +121,22 @@
 
     var kv = code.match(/^(\s*(?:-\s+)*)([A-Za-z0-9_.\-\/"']+?)(\s*:)(.*)$/);
     if (kv) {
-      var lead = kv[1].replace(/-\s+/g, function (d) { return wrapTok("ed-tok-punct", "-") + d.slice(1); });
-      if (lead === kv[1]) lead = escHtml(kv[1]);
+      var lead = kv[1].replace(/(-)|([^-]+)/g, function (_m, dash, other) {
+        return dash ? wrapTok("ed-tok-punct", "-") : escHtml(other);
+      });
       var keyHtml = wrapTok("ed-tok-key", kv[2]);
       var colonHtml = wrapTok("ed-tok-punct", kv[3]);
       var restHtml = highlightInlineTokens(kv[4], valRules);
       return lead + keyHtml + colonHtml + restHtml + commentHtml;
     }
 
-    var listMatch = code.match(/^(\s*-\s+)(.*)$/);
+    var listMatch = code.match(/^(\s*)(-)(\s+)(.*)$/);
     if (listMatch) {
       return (
-        escHtml(listMatch[1].replace("-", "")) +
-        wrapTok("ed-tok-punct", "-") +
-        " " +
-        highlightInlineTokens(listMatch[2], valRules) +
+        escHtml(listMatch[1]) +
+        wrapTok("ed-tok-punct", listMatch[2]) +
+        escHtml(listMatch[3]) +
+        highlightInlineTokens(listMatch[4], valRules) +
         commentHtml
       );
     }
@@ -199,8 +200,8 @@
         htmlLines[i] = escHtml(line);
       }
     }
-    // Trailing newline keeps <pre> scrollHeight matched to <textarea>
-    return htmlLines.join("\n") + (String(text || "").endsWith("\n") ? "\n" : "");
+    // Trailing space after final newline keeps <pre> last-line height matched to <textarea>
+    return htmlLines.join("\n") + (String(text || "").endsWith("\n") ? " " : "");
   }
 
   function shortTabLabel(path) {
@@ -228,6 +229,19 @@
     this.session = null;
     this.diagnostics = [];
     this.destroyed = false;
+
+    var vimPref = true;
+    try {
+      if (global.localStorage && global.localStorage.getItem("ckad-drills-editor-vim") === "false") {
+        vimPref = false;
+      }
+    } catch (_e) {}
+    this.vimEnabled = vimPref && !!(global.CKAD && global.CKAD.ui && global.CKAD.ui.VimEngine);
+    this._savedVimPref = vimPref;
+    this._sessionPrevVim = null;
+    this.vim = (global.CKAD && global.CKAD.ui && global.CKAD.ui.VimEngine)
+      ? new global.CKAD.ui.VimEngine({ lang: "yaml", text: "" })
+      : null;
 
     this._lintTimer = null;
     this._toastTimer = null;
@@ -308,12 +322,17 @@
     fileMeta.appendChild(this.lintBadgeEl);
 
     var actions = el("div", "ed-actions");
+    this.btnVimToggle = el("button", "ed-btn ed-vim-toggle" + (this.vimEnabled ? " is-on" : ""), this.vimEnabled ? "VIM: ON" : "VIM: OFF");
+    this.btnVimToggle.type = "button";
+    this.btnVimToggle.title = "Toggle Vim keybindings (Normal/Insert/Visual/Ex commands)";
+    if (!this.vim) this.btnVimToggle.hidden = true;
     this.btnSave = el("button", "ed-btn ed-btn-save", "Save");
     this.btnSave.type = "button";
     this.btnSave.title = "Save to virtual filesystem (Ctrl/Cmd+S)";
     this.btnApply = el("button", "ed-btn ed-btn-apply", "Save & Apply");
     this.btnApply.type = "button";
     this.btnApply.title = "Save file and run kubectl apply (Ctrl/Cmd+Enter)";
+    actions.appendChild(this.btnVimToggle);
     actions.appendChild(this.btnSave);
     actions.appendChild(this.btnApply);
 
@@ -339,11 +358,40 @@
     this.textareaEl.wrap = "off";
     this.textareaEl.setAttribute("aria-label", "File content editor");
 
+    this.vimCaretEl = el("div", "ed-vim-caret");
+    this.vimCaretEl.hidden = true;
+    this.vimCaretEl.setAttribute("aria-hidden", "true");
+
     codeWrap.appendChild(this.highlightEl);
     codeWrap.appendChild(this.textareaEl);
+    codeWrap.appendChild(this.vimCaretEl);
 
     workspace.appendChild(this.gutterEl);
     workspace.appendChild(codeWrap);
+
+    // 4b. Vim status & Ex command bar
+    this.vimBarEl = el("div", "ed-vim-bar");
+    this.vimBarEl.hidden = !this.vimEnabled;
+    this.vimModeEl = el("span", "ed-vim-mode is-normal", "-- NORMAL --");
+    this.vimCmdWrapEl = el("div", "ed-vim-cmd-wrap");
+    this.vimCmdWrapEl.hidden = true;
+    this.vimCmdPrefixEl = el("span", "ed-vim-cmd-prefix", ":");
+    this.vimCmdInputEl = document.createElement("input");
+    this.vimCmdInputEl.type = "text";
+    this.vimCmdInputEl.className = "ed-vim-cmd-input";
+    this.vimCmdInputEl.spellcheck = false;
+    this.vimCmdInputEl.autocomplete = "off";
+    this.vimCmdInputEl.setAttribute("aria-label", "Vim command line");
+    this.vimCmdWrapEl.appendChild(this.vimCmdPrefixEl);
+    this.vimCmdWrapEl.appendChild(this.vimCmdInputEl);
+    this.vimMsgEl = el("span", "ed-vim-msg");
+    this.vimPendingEl = el("span", "ed-vim-pending");
+    this.vimPosEl = el("span", "ed-vim-pos", "Ln 1, Col 1");
+    this.vimBarEl.appendChild(this.vimModeEl);
+    this.vimBarEl.appendChild(this.vimCmdWrapEl);
+    this.vimBarEl.appendChild(this.vimMsgEl);
+    this.vimBarEl.appendChild(this.vimPendingEl);
+    this.vimBarEl.appendChild(this.vimPosEl);
 
     // 5. Diagnostics footer
     var diagPanel = el("div", "ed-diagnostics");
@@ -362,6 +410,7 @@
     root.appendChild(this.newBarEl);
     root.appendChild(toolbar);
     root.appendChild(workspace);
+    root.appendChild(this.vimBarEl);
     root.appendChild(diagPanel);
     root.appendChild(this.toastEl);
 
@@ -386,10 +435,58 @@
 
     this.textareaEl.addEventListener("scroll", function () {
       self._syncScroll();
+      self._syncVimCaret();
     });
 
     this.textareaEl.addEventListener("keydown", function (e) {
       self._handleTextareaKeyDown(e);
+    });
+
+    this.textareaEl.addEventListener("mouseup", function () {
+      self._syncCursorFromTextarea();
+    });
+
+    this.textareaEl.addEventListener("keyup", function () {
+      self._syncCursorFromTextarea();
+    });
+
+    this.textareaEl.addEventListener("focus", function () {
+      self._syncVimCaret();
+    });
+
+    this.textareaEl.addEventListener("blur", function () {
+      if (self.vimCaretEl) self.vimCaretEl.hidden = true;
+    });
+
+    this.vimCmdInputEl.addEventListener("input", function () {
+      if (self.vim) self.vim.cmdText = self.vimCmdInputEl.value;
+    });
+
+    this.vimCmdInputEl.addEventListener("keydown", function (e) {
+      if (!self.vim) return;
+      var k = e.key;
+      if (k === "Enter") {
+        e.preventDefault();
+        self.vim.cmdText = self.vimCmdInputEl.value;
+        var res = self.vim.handleKey({ key: "Enter" });
+        self._afterVimKey(res);
+        self.focus();
+      } else if (k === "Escape" || (e.ctrlKey && k === "[")) {
+        e.preventDefault();
+        var resEsc = self.vim.handleKey({ key: "Escape" });
+        self._afterVimKey(resEsc);
+        self.focus();
+      } else if (k === "Backspace" && self.vimCmdInputEl.value === "") {
+        e.preventDefault();
+        var resBs = self.vim.handleKey({ key: "Backspace" });
+        self._afterVimKey(resBs);
+        self.focus();
+      }
+    });
+
+    this.btnVimToggle.addEventListener("click", function () {
+      self.setVimEnabled(!self.vimEnabled, false);
+      self.focus();
     });
 
     this.btnSave.addEventListener("click", function () {
@@ -620,20 +717,38 @@
       self.sessionBannerEl.hidden = false;
       self.sessionBannerEl.className = "ed-session-banner " + (isKubectlEdit ? "is-edit" : "is-vim");
 
+      if (self._sessionPrevVim === null) {
+        self._sessionPrevVim = self.vimEnabled;
+      }
+      if (opts.editor === "nano") {
+        self.setVimEnabled(false, true);
+      } else if (opts.editor === "vim" || opts.editor === "vi" || isKubectlEdit) {
+        self.setVimEnabled(true, true);
+      }
+
       if (isKubectlEdit) {
         self.sessionTitleEl.textContent = "kubectl edit: " + (opts.title || (opts.kind + "/" + opts.name));
-        self.sessionSubEl.textContent = "Modify the resource YAML below, then click Save & Apply Edit.";
+        self.sessionSubEl.textContent = self.vimEnabled
+          ? "Vim mode: i to insert, Esc for Normal, :wq to save & apply, :q! to cancel."
+          : "Modify the resource YAML below, then click Save & Apply Edit.";
         self.btnSessionSave.textContent = "Save & Apply Edit";
         self.btnSessionCancel.textContent = "Cancel";
       } else {
         self.sessionTitleEl.textContent = "Editing " + (opts.title || path);
-        self.sessionSubEl.textContent = "Modify file contents, then click Save & Exit.";
+        self.sessionSubEl.textContent = self.vimEnabled
+          ? "Vim mode: i to insert, Esc for Normal, :wq to save & exit, :q! to discard."
+          : "Modify file contents, then click Save & Exit.";
         self.btnSessionSave.textContent = "Save & Exit";
         self.btnSessionCancel.textContent = "Discard";
       }
 
       var content = opts.content !== undefined && opts.content !== null ? String(opts.content) : self._readVfsFile(path);
       self._renderEditorState(content);
+      if (self.vim) {
+        self.vim.reset(content, { lang: self._currentLang, mode: "normal" });
+        self._applyVimSelection();
+        self._syncVimUI();
+      }
       self._renderTabs();
       self.focus();
 
@@ -645,6 +760,9 @@
 
   Editor.prototype._finishSession = async function (shouldSave) {
     if (!this.session) return;
+    if (this.vim && this.vim.mode === "insert") {
+      this.vim.commitInsertUndo();
+    }
     var sess = this.session;
     var text = this.textareaEl.value;
     var saveResult = { cancelled: !shouldSave };
@@ -675,6 +793,11 @@
     this.session = null;
     this.sessionBannerEl.hidden = true;
     this.dirtyMap.delete(sess.path);
+    if (this._sessionPrevVim !== null && this._sessionPrevVim !== undefined) {
+      var prev = this._sessionPrevVim;
+      this._sessionPrevVim = null;
+      this.setVimEnabled(prev, true);
+    }
     this.refreshFiles();
 
     if (typeof this.onSessionChange === "function") {
@@ -734,6 +857,11 @@
     this._renderHighlight(val, lang);
     this._runLint(val, lang);
     this._syncScroll();
+    if (this.vim) {
+      this.vim.reset(val, { lang: lang, mode: this.vimEnabled ? "normal" : "insert" });
+      this._applyVimSelection();
+      this._syncVimUI();
+    }
   };
 
   Editor.prototype._onTextInput = function () {
@@ -748,7 +876,14 @@
     this._currentLang = lang;
     this.langBadgeEl.textContent = lang.toUpperCase();
     this._renderHighlight(val, lang);
+    this._renderGutter(val, this.diagnostics);
     this._syncScroll();
+
+    if (this.vim && this.vimEnabled) {
+      this.vim.lang = lang;
+      this.vim.syncText(val, this.textareaEl.selectionStart);
+      this._syncVimUI();
+    }
 
     var self = this;
     clearTimeout(this._lintTimer);
@@ -863,6 +998,7 @@
     var approxLineHeight = parseFloat(getComputedStyle(this.textareaEl).lineHeight) || 20;
     this.textareaEl.scrollTop = Math.max(0, (target - 3) * approxLineHeight);
     this._syncScroll();
+    this._syncCursorFromTextarea();
   };
 
   Editor.prototype._syncScroll = function () {
@@ -873,6 +1009,181 @@
     this.gutterEl.scrollTop = top;
   };
 
+  Editor.prototype.setVimEnabled = function (enabled, transient) {
+    if (!this.vim) return;
+    var next = !!enabled;
+    if (!transient) {
+      this._savedVimPref = next;
+      try {
+        if (global.localStorage) {
+          global.localStorage.setItem("ckad-drills-editor-vim", next ? "true" : "false");
+        }
+      } catch (_e) {}
+    }
+    if (this.vim.mode === "insert") {
+      this.vim.commitInsertUndo();
+    }
+    this.vimEnabled = next;
+    this.btnVimToggle.classList.toggle("is-on", next);
+    this.btnVimToggle.textContent = next ? "VIM: ON" : "VIM: OFF";
+    this.vimBarEl.hidden = !next;
+    if (next) {
+      this.vim.syncText(this.textareaEl.value, this.textareaEl.selectionStart);
+      this.vim.mode = "normal";
+      this.vim._clampNormalCursor();
+      this._applyVimSelection();
+    }
+    this._syncVimUI();
+  };
+
+  Editor.prototype._syncCursorFromTextarea = function () {
+    if (!this.vim || !this.vimEnabled) return;
+    if (this.vim.mode === "command" || this.vim.mode === "search") return;
+    if (this.vim.mode === "visual" || this.vim.mode === "visual-line") {
+      this._syncVimUI();
+      return;
+    }
+    this.vim.syncText(this.textareaEl.value, this.textareaEl.selectionStart);
+    this._syncVimUI();
+  };
+
+  Editor.prototype._applyVimSelection = function () {
+    if (!this.vim || !this.vimEnabled) return;
+    var ta = this.textareaEl;
+    if (ta.value !== this.vim.text) {
+      ta.value = this.vim.text;
+    }
+    var vis = this.vim.getVisualRange();
+    if (vis) {
+      ta.setSelectionRange(vis.start, vis.end);
+    } else {
+      ta.setSelectionRange(this.vim.cursor, this.vim.cursor);
+    }
+  };
+
+  Editor.prototype._syncVimCaret = function () {
+    if (!this.vimCaretEl) return;
+    var showBlock = !!(
+      this.vimEnabled &&
+      this.vim &&
+      this.vim.mode !== "insert" &&
+      this.vim.mode !== "command" &&
+      this.vim.mode !== "search" &&
+      document.activeElement === this.textareaEl
+    );
+    this.textareaEl.classList.toggle("is-vim-block", !!(this.vimEnabled && this.vim && this.vim.mode !== "insert"));
+    if (!showBlock) {
+      this.vimCaretEl.hidden = true;
+      return;
+    }
+    var ta = this.textareaEl;
+    var lc = this.vim.getLineCol();
+    var lines = (ta.value || "").split("\n");
+    var lineText = lines[lc.line] || "";
+    var vcol = 0;
+    for (var i = 0; i < Math.min(lc.col, lineText.length); i++) {
+      if (lineText.charAt(i) === "\t") vcol += 2 - (vcol % 2);
+      else vcol += 1;
+    }
+    var lh = parseFloat(getComputedStyle(ta).lineHeight) || (12.5 * 1.55);
+    var pad = 12;
+    var caretTop = pad + lc.line * lh;
+    if (ta.clientHeight > 0) {
+      if (caretTop < ta.scrollTop + pad) {
+        ta.scrollTop = Math.max(0, caretTop - pad);
+        this._syncScroll();
+      } else if (caretTop + lh > ta.scrollTop + ta.clientHeight - pad) {
+        ta.scrollTop = Math.max(0, caretTop + lh - ta.clientHeight + pad);
+        this._syncScroll();
+      }
+    }
+    this.vimCaretEl.hidden = false;
+    this.vimCaretEl.style.left = "calc(12px + " + vcol + "ch - " + ta.scrollLeft + "px)";
+    this.vimCaretEl.style.top = (caretTop - ta.scrollTop) + "px";
+  };
+
+  Editor.prototype._syncVimUI = function () {
+    if (!this.vimBarEl || !this.vim) return;
+    this.vimBarEl.hidden = !this.vimEnabled;
+    if (!this.vimEnabled) {
+      this._syncVimCaret();
+      return;
+    }
+    var mode = this.vim.mode;
+    this.vimModeEl.textContent = this.vim.getModeLabel();
+    this.vimModeEl.className = "ed-vim-mode " + (
+      mode === "insert" ? "is-insert" :
+      (mode === "visual" || mode === "visual-line") ? "is-visual" :
+      (mode === "command" || mode === "search") ? "is-command" : "is-normal"
+    );
+
+    var inCmd = mode === "command" || mode === "search";
+    this.vimCmdWrapEl.hidden = !inCmd;
+    this.vimMsgEl.hidden = inCmd;
+    if (inCmd) {
+      this.vimCmdPrefixEl.textContent = this.vim.cmdPrefix || ":";
+      if (this.vimCmdInputEl.value !== (this.vim.cmdText || "")) {
+        this.vimCmdInputEl.value = this.vim.cmdText || "";
+      }
+    } else {
+      this.vimMsgEl.textContent = this.vim.statusMsg || "";
+      this.vimMsgEl.classList.toggle("is-error", !!this.vim.statusError);
+    }
+
+    this.vimPendingEl.textContent = this.vim.getPendingLabel();
+    var lc = this.vim.getLineCol();
+    this.vimPosEl.textContent = "Ln " + (lc.line + 1) + ", Col " + (lc.col + 1);
+    this._syncVimCaret();
+  };
+
+  Editor.prototype._handleVimAction = function (action) {
+    if (!action || !action.type) return;
+    if (action.type === "write") {
+      if (this.session) {
+        if (this.session.mode === "edit") {
+          this._showToast("Use :wq to save & apply kubectl edit", "info");
+        } else if (typeof this.session.onSave === "function") {
+          var self = this;
+          Promise.resolve(this.session.onSave(this.textareaEl.value)).then(function () {
+            self._showToast("Written " + self.session.path, "ok");
+          });
+        }
+      } else {
+        this.saveCurrent();
+      }
+      return;
+    }
+    if (action.type === "write-quit") {
+      if (this.session) this._finishSession(true);
+      else this.saveCurrent();
+      return;
+    }
+    if (action.type === "quit" || action.type === "force-quit") {
+      if (this.session) this._finishSession(false);
+      else this._showToast("No active vim session (use :w to save)", "info");
+    }
+  };
+
+  Editor.prototype._afterVimKey = function (res) {
+    if (!this.vim) return;
+    if (res && res.changed) {
+      this.textareaEl.value = this.vim.text;
+      this._applyVimSelection();
+      this._onTextInput();
+    } else {
+      this._applyVimSelection();
+    }
+    if (this.vim.mode === "command" || this.vim.mode === "search") {
+      this._syncVimUI();
+      this.vimCmdInputEl.focus();
+    } else {
+      this._syncVimUI();
+    }
+    if (res && res.action) {
+      this._handleVimAction(res.action);
+    }
+  };
+
   Editor.prototype._handleTextareaKeyDown = function (e) {
     var key = e.key;
     var ta = this.textareaEl;
@@ -880,6 +1191,7 @@
     // Save shortcut: Ctrl+S / Cmd+S
     if ((e.ctrlKey || e.metaKey) && key && key.toLowerCase() === "s") {
       e.preventDefault();
+      if (this.vim && this.vim.mode === "insert") this.vim.commitInsertUndo();
       if (this.session) this._finishSession(true);
       else this.saveCurrent();
       return;
@@ -888,9 +1200,39 @@
     // Save & Apply shortcut: Ctrl+Enter / Cmd+Enter
     if ((e.ctrlKey || e.metaKey) && key === "Enter") {
       e.preventDefault();
+      if (this.vim && this.vim.mode === "insert") this.vim.commitInsertUndo();
       if (this.session) this._finishSession(true);
       else this.saveAndApply();
       return;
+    }
+
+    if (this.vimEnabled && this.vim) {
+      // Allow native browser clipboard & select-all shortcuts (Cmd/Ctrl+C/V/X/A)
+      if ((e.metaKey || e.ctrlKey) && key && /^[cxva]$/i.test(key)) {
+        return;
+      }
+      if (this.vim.mode !== "insert") {
+        if (ta.value !== this.vim.text) {
+          this.vim.syncText(ta.value, ta.selectionStart);
+        }
+        var res = this.vim.handleKey(e);
+        if (res && res.handled) {
+          e.preventDefault();
+          this._afterVimKey(res);
+          return;
+        }
+      } else {
+        // Insert mode: check Esc / Ctrl+[ / Ctrl+w / Ctrl+u
+        if (key === "Escape" || (e.ctrlKey && (key === "[" || /^[wu]$/i.test(key)))) {
+          this.vim.syncText(ta.value, ta.selectionStart);
+          var resIns = this.vim.handleKey(e);
+          if (resIns && resIns.handled) {
+            e.preventDefault();
+            this._afterVimKey(resIns);
+            return;
+          }
+        }
+      }
     }
 
     // Tab / Shift+Tab indentation (2 spaces)
@@ -1066,5 +1408,6 @@
     this.container.innerHTML = "";
   };
 
+  Editor.highlightCode = highlightCode;
   CKAD.ui.Editor = Editor;
 })(typeof window !== "undefined" ? window : globalThis);

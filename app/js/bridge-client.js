@@ -5,6 +5,7 @@
   const MODE_KEY = 'ckad-drills-cluster-mode';
   const URL_KEY = 'ckad-drills-bridge-url';
   const DEFAULT_REPO_URL = 'https://codespaces.new';
+  const DEFAULT_SITE_BASE_URL = 'https://dariuszparys.github.io/ckad-drills';
 
   let mode = 'sandbox';
   let state = 'disconnected'; // 'disconnected' | 'connecting' | 'connected' | 'error'
@@ -12,6 +13,7 @@
   let ws = null;
   let currentUrl = null;
   let probePromise = null;
+  let clusterInfo = null;
 
   const outputListeners = new Set();
   const statusListeners = new Set();
@@ -57,8 +59,37 @@
       state,
       connected: state === 'connected',
       url: currentUrl || getDefaultUrl(),
-      error: lastError
+      error: lastError,
+      clusterInfo
     };
+  }
+
+  function getClusterInfo() {
+    return clusterInfo;
+  }
+
+  function httpUrlFromWs(wsUrl) {
+    const raw = String(wsUrl || '').trim();
+    if (!raw) return 'http://127.0.0.1:8766';
+    try {
+      const u = new URL(raw);
+      const proto = u.protocol === 'wss:' ? 'https:' : u.protocol === 'ws:' ? 'http:' : u.protocol;
+      return `${proto}//${u.host}`;
+    } catch (_) {
+      return raw
+        .replace(/^wss:/i, 'https:')
+        .replace(/^ws:/i, 'http:')
+        .replace(/\/ws\/?$/i, '')
+        .replace(/\/+$/, '');
+    }
+  }
+
+  function getSiteBaseUrl() {
+    if (global.location && (global.location.protocol === 'http:' || global.location.protocol === 'https:')) {
+      const path = (global.location.pathname || '/').replace(/\/index\.html$/i, '').replace(/\/+$/, '');
+      return `${global.location.origin}${path}`;
+    }
+    return DEFAULT_SITE_BASE_URL;
   }
 
   function emitStatus() {
@@ -92,6 +123,62 @@
     return mode;
   }
 
+  async function probeUrl(wsOrHttpUrl) {
+    if (typeof global.fetch !== 'function') return null;
+    const base = httpUrlFromWs(wsOrHttpUrl || getDefaultUrl());
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 1800) : null;
+    try {
+      const resp = await global.fetch(`${base}/healthz`, {
+        cache: 'no-store',
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      if (data && data.ok && data.service === 'ckad-bridge') {
+        clusterInfo = {
+          context: data.context || '',
+          contexts: Array.isArray(data.contexts) ? data.contexts : [],
+          nodes: Array.isArray(data.nodes) ? data.nodes : [],
+          k8sVersion: data.k8sVersion || '',
+          dockerAvailable: !!data.dockerAvailable
+        };
+        emitStatus();
+        return clusterInfo;
+      }
+    } catch (_) {
+      // ignore unreachable bridge
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    return null;
+  }
+
+  async function switchContext(contextName) {
+    if (typeof global.fetch !== 'function') {
+      throw new Error('fetch is unavailable');
+    }
+    const base = httpUrlFromWs(currentUrl || getDefaultUrl());
+    const resp = await global.fetch(`${base}/api/context`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ context: String(contextName || '').trim() })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data || data.ok === false) {
+      throw new Error((data && data.error) || `HTTP ${resp.status}`);
+    }
+    clusterInfo = {
+      context: data.context || '',
+      contexts: Array.isArray(data.contexts) ? data.contexts : [],
+      nodes: Array.isArray(data.nodes) ? data.nodes : [],
+      k8sVersion: data.k8sVersion || '',
+      dockerAvailable: !!data.dockerAvailable
+    };
+    emitStatus();
+    return clusterInfo;
+  }
+
   async function autoProbe() {
     if (probePromise) return probePromise;
     probePromise = (async () => {
@@ -108,6 +195,13 @@
         if (data && data.ok && data.service === 'ckad-bridge') {
           const sameWs = inferSameOriginWsUrl();
           if (sameWs) currentUrl = sameWs;
+          clusterInfo = {
+            context: data.context || '',
+            contexts: Array.isArray(data.contexts) ? data.contexts : [],
+            nodes: Array.isArray(data.nodes) ? data.nodes : [],
+            k8sVersion: data.k8sVersion || '',
+            dockerAvailable: !!data.dockerAvailable
+          };
           return sameWs;
         }
       } catch (_) {}
@@ -162,6 +256,7 @@
         state = 'connected';
         lastError = null;
         emitStatus();
+        probeUrl(targetUrl).catch(() => {});
         if (!settled) {
           settled = true;
           resolve(getStatus());
@@ -286,8 +381,13 @@
     setMode,
     getStatus,
     getStatusInfo,
+    getClusterInfo,
     getUrl: getDefaultUrl,
     getDefaultUrl,
+    httpUrlFromWs,
+    getSiteBaseUrl,
+    probeUrl,
+    switchContext,
     autoProbe,
     connect,
     disconnect,

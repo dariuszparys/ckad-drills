@@ -1285,9 +1285,19 @@ code {
   background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); border-color: var(--md-sys-color-primary);
 }
 
+.ed-vim-toggle {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.ed-vim-toggle.is-on {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  border-color: var(--md-sys-color-primary);
+}
+
 .ed-workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; position: relative; }
 .ed-gutter {
-  width: 50px; padding: 12px 6px; text-align: right;
+  width: 50px; padding: 12px 6px 36px 6px; text-align: right;
   font: 400 12.5px/1.55 var(--font-mono);
   color: var(--md-sys-color-on-surface-variant);
   background: var(--md-sys-color-surface-container-low);
@@ -1299,23 +1309,90 @@ code {
 .ed-gutter-line.is-warning { color: var(--md-sys-color-warn); font-weight: 700; }
 .ed-code-wrap { flex: 1; min-width: 0; position: relative; overflow: hidden; }
 .ed-highlight, .ed-textarea {
-  position: absolute; inset: 0; margin: 0; padding: 12px;
-  font: 400 12.5px/1.55 var(--font-mono); tab-size: 2;
-  white-space: pre; overflow: auto; border: 0; width: 100%; height: 100%;
+  position: absolute; inset: 0; margin: 0;
+  font: 400 12.5px/1.55 var(--font-mono);
+  font-variant-ligatures: none; font-kerning: none;
+  letter-spacing: 0; word-spacing: 0;
+  tab-size: 2; -moz-tab-size: 2;
+  white-space: pre; border: 0; width: 100%; height: 100%;
 }
-.ed-highlight { pointer-events: none; z-index: 1; color: var(--md-sys-color-on-surface); }
+.ed-highlight {
+  pointer-events: none; z-index: 1; overflow: hidden;
+  padding: 12px 36px 36px 12px;
+  color: var(--md-sys-color-on-surface);
+}
+.ed-highlight code {
+  display: block;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  word-spacing: inherit;
+  tab-size: inherit;
+  -moz-tab-size: inherit;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+  min-height: 100%;
+}
 .ed-textarea {
-  z-index: 2; resize: none; background: transparent;
-  color: transparent; caret-color: var(--md-sys-color-on-surface); outline: none;
+  z-index: 2; resize: none; overflow: auto; padding: 12px;
+  background: transparent; color: transparent;
+  caret-color: var(--md-sys-color-on-surface); outline: none;
 }
-.ed-tok-comment { color: var(--md-sys-color-outline); font-style: italic; }
-.ed-tok-doc { color: var(--md-sys-color-outline); font-weight: 700; }
-.ed-tok-key { color: var(--md-sys-color-primary); font-weight: 600; }
+.ed-textarea.is-vim-block { caret-color: transparent; }
+.ed-vim-caret {
+  position: absolute; z-index: 3; pointer-events: none;
+  width: 1ch; height: 1.55em;
+  background: var(--md-sys-color-primary); opacity: 0.45;
+  border-radius: 1px;
+  box-shadow: inset 0 -2px 0 var(--md-sys-color-primary);
+}
+.ed-tok-comment { color: var(--md-sys-color-outline); }
+.ed-tok-doc { color: var(--md-sys-color-outline); }
+.ed-tok-key { color: var(--md-sys-color-primary); }
+.ed-tok-punct { color: var(--md-sys-color-on-surface-variant); }
 .ed-tok-str { color: var(--md-sys-color-ok); }
 .ed-tok-num { color: var(--md-sys-color-warn); }
-.ed-tok-bool { color: var(--md-sys-color-error); font-weight: 600; }
-.ed-tok-kw { color: var(--md-sys-color-primary); font-weight: 700; }
+.ed-tok-bool { color: var(--md-sys-color-error); }
+.ed-tok-kw { color: var(--md-sys-color-primary); }
 .ed-tok-var, .ed-tok-flag { color: var(--md-sys-color-secondary); }
+
+.ed-vim-bar {
+  display: flex; align-items: center; gap: 10px;
+  padding: 4px 10px; min-height: 28px;
+  background: var(--md-sys-color-surface-container);
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+  font: 400 12px var(--font-mono);
+}
+.ed-vim-bar[hidden] { display: none; }
+.ed-vim-mode {
+  padding: 1px 8px; border-radius: var(--md-radius-xs);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.03em; white-space: nowrap;
+}
+.ed-vim-mode.is-normal { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
+.ed-vim-mode.is-insert { background: var(--md-sys-color-ok-container); color: var(--md-sys-color-on-ok-container); }
+.ed-vim-mode.is-visual { background: var(--md-sys-color-warn-container); color: var(--md-sys-color-on-warn-container); }
+.ed-vim-mode.is-command { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.ed-vim-cmd-wrap {
+  display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0;
+}
+.ed-vim-cmd-wrap[hidden] { display: none; }
+.ed-vim-cmd-prefix { color: var(--md-sys-color-primary); font-weight: 700; }
+.ed-vim-cmd-input {
+  flex: 1; min-width: 0; border: 0; outline: none; padding: 1px 4px;
+  background: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface);
+  border-radius: var(--md-radius-xs);
+  font: 400 12px var(--font-mono);
+}
+.ed-vim-msg {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.ed-vim-msg.is-error { color: var(--md-sys-color-error); font-weight: 600; }
+.ed-vim-pending { color: var(--md-sys-color-primary); font-weight: 700; white-space: nowrap; }
+.ed-vim-pos { color: var(--md-sys-color-on-surface-variant); white-space: nowrap; margin-left: auto; }
 
 .ed-diagnostics {
   max-height: 120px; overflow-y: auto;
@@ -1604,6 +1681,72 @@ code {
   background: var(--md-sys-color-surface-container-lowest);
   color: var(--md-sys-color-on-surface);
   font-family: var(--font-mono); font-size: 13px;
+}
+.cluster-tabs {
+  display: flex; gap: 6px; flex-wrap: wrap;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  padding-bottom: 10px;
+}
+.cluster-tab {
+  padding: 6px 12px; border-radius: var(--md-radius-full);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 12.5px; font-weight: 600;
+}
+.cluster-tab:hover { border-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-surface); }
+.cluster-tab.is-active {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  border-color: var(--md-sys-color-primary);
+}
+.cluster-choice-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 10px; }
+.cluster-choice {
+  flex: 1 1 200px; text-align: left;
+  padding: 8px 10px; border-radius: var(--md-radius-sm);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface);
+}
+.cluster-choice.is-active {
+  border-color: var(--md-sys-color-primary);
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+.cluster-form-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px; margin: 8px 0 10px;
+}
+.cluster-field label {
+  display: block; font-size: 11.5px; font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant); margin-bottom: 3px;
+}
+.cluster-field input, .cluster-ctx-row select {
+  width: 100%; padding: 6px 9px;
+  border-radius: var(--md-radius-xs);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface);
+  font-family: var(--font-mono); font-size: 12.5px;
+}
+.cluster-live-box {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin-top: 10px; padding: 10px 12px; border-radius: var(--md-radius-sm);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-lowest);
+}
+.cluster-live-box.is-ready {
+  border-color: var(--md-sys-color-ok);
+  background: var(--md-sys-color-ok-container);
+  color: var(--md-sys-color-on-ok-container);
+}
+.cluster-live-box.is-waiting { border-style: dashed; }
+.cluster-ctx-row {
+  display: flex; align-items: center; gap: 8px; margin-top: 10px;
+}
+.cluster-ctx-row select { flex: 1; }
+.cluster-actions-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px;
 }
 
 /* Mock Exam Report */

@@ -387,10 +387,13 @@
 
   function updateClusterPills() {
     var mode = CKAD.bridge && CKAD.bridge.getMode ? CKAD.bridge.getMode() : "sandbox";
-    var statusObj = CKAD.bridge && CKAD.bridge.getStatus ? CKAD.bridge.getStatus() : null;
-    var state = statusObj && typeof statusObj === "object" ? statusObj.state : (statusObj || "connected");
+    var statusObj = CKAD.bridge && CKAD.bridge.getStatusInfo ? CKAD.bridge.getStatusInfo() : null;
+    var state = statusObj ? statusObj.state : "disconnected";
+    var ctxName = statusObj && statusObj.clusterInfo && statusObj.clusterInfo.context ? statusObj.clusterInfo.context : "";
     var label = mode === "bridge"
-      ? (state === "connected" ? "Real Cluster" : state === "connecting" ? "Connecting…" : "Bridge Offline")
+      ? (state === "connected"
+          ? ("Real Cluster" + (ctxName ? " · " + ctxName : ""))
+          : state === "connecting" ? "Connecting…" : "Bridge Offline")
       : "Browser Sandbox";
     document.querySelectorAll(".cluster-pill").forEach(function (el) {
       el.dataset.mode = mode;
@@ -1097,6 +1100,9 @@
             },
             onCommandRan: function () {
               if (activeEditor && typeof activeEditor.refreshFiles === "function") activeEditor.refreshFiles();
+            },
+            onOpenClusterModal: function () {
+              if (CKAD.ui && CKAD.ui.Platform) CKAD.ui.Platform.openClusterModal(getCtx());
             }
           })
         : null;
@@ -1106,7 +1112,13 @@
             cluster: env.cluster,
             yaml: CKAD.yaml,
             onApply: function () { toast("Manifest applied to cluster", "ok"); },
-            onSave: function (path) { toast("Saved " + path, "ok"); }
+            onSave: function (path) { toast("Saved " + path, "ok"); },
+            onSessionChange: function (isOpen) {
+              if (!isOpen) {
+                if (!right.classList.contains("split-view")) switchWorkbenchTab("terminal");
+                else if (activeTerminal && typeof activeTerminal.focus === "function") activeTerminal.focus();
+              }
+            }
           })
         : null;
 
