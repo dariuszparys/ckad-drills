@@ -18,6 +18,7 @@ import json
 import mimetypes
 import os
 import pty
+import re
 import select
 import shutil
 import signal
@@ -28,7 +29,7 @@ import termios
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse, urlsplit
 
 WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -225,14 +226,192 @@ def collect_cluster_info(kubeconfig: str | None = None, pinned_context: str | No
     }
 
 
+# Everything the drill checks read. One kubectl call fetches the first list; the
+# Gateway API kinds are fetched separately because their CRDs may not be installed.
+SNAPSHOT_RESOURCES = [
+    "namespaces", "nodes", "pods", "services", "endpoints", "configmaps", "secrets",
+    "serviceaccounts", "persistentvolumes", "persistentvolumeclaims", "resourcequotas",
+    "limitranges", "events",
+    "deployments.apps", "replicasets.apps", "statefulsets.apps", "daemonsets.apps",
+    "jobs.batch", "cronjobs.batch",
+    "endpointslices.discovery.k8s.io",
+    "ingresses.networking.k8s.io", "ingressclasses.networking.k8s.io",
+    "networkpolicies.networking.k8s.io",
+    "roles.rbac.authorization.k8s.io", "rolebindings.rbac.authorization.k8s.io",
+    "clusterroles.rbac.authorization.k8s.io", "clusterrolebindings.rbac.authorization.k8s.io",
+    "horizontalpodautoscalers.autoscaling", "poddisruptionbudgets.policy",
+    "storageclasses.storage.k8s.io",
+    "customresourcedefinitions.apiextensions.k8s.io",
+]
+SNAPSHOT_OPTIONAL = [
+    "gateways.gateway.networking.k8s.io",
+    "httproutes.gateway.networking.k8s.io",
+    "gatewayclasses.gateway.networking.k8s.io",
+]
+# Secret types whose payload no check reads and which can be large or sensitive.
+SNAPSHOT_OPAQUE_SECRET_TYPES = {"helm.sh/release.v1", "kubernetes.io/service-account-token"}
+
+# The grader may read answer files only from the folders the drills write to.
+GRADER_FILE_ROOTS = ("/opt/course", "/tmp")
+GRADER_MAX_FILES = 64
+GRADER_MAX_FILE_BYTES = 256 * 1024
+
+
+def _slim_object(item: dict) -> dict:
+    meta = item.get("metadata")
+    if isinstance(meta, dict):
+        meta.pop("managedFields", None)
+    kind = item.get("kind")
+    if kind == "CustomResourceDefinition":
+        for version in (item.get("spec") or {}).get("versions") or []:
+            if isinstance(version, dict):
+                version.pop("schema", None)
+    elif kind == "Secret" and item.get("type") in SNAPSHOT_OPAQUE_SECRET_TYPES:
+        item.pop("data", None)
+    return item
+
+
+def _kubectl_list(kubectl_bin: str, env: dict[str, str], resources: list[str]) -> tuple[list[dict], str]:
+    """Return (items, error). error is empty on success."""
+    cmd = [kubectl_bin, "get", ",".join(resources), "--all-namespaces", "-o", "json", "--request-timeout=15s"]
+    try:
+        res = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, timeout=25, shell=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [], f"kubectl get failed: {exc}"
+    if res.returncode != 0:
+        return [], (res.stderr or "").strip()[-400:] or "kubectl get failed"
+    try:
+        data = json.loads(res.stdout or "{}")
+    except json.JSONDecodeError:
+        return [], "kubectl returned invalid JSON"
+    items = data.get("items") if isinstance(data, dict) else None
+    return [_slim_object(i) for i in (items or []) if isinstance(i, dict)], ""
+
+
+def collect_cluster_snapshot(kubeconfig: str | None = None) -> dict:
+    """Read-only dump of the objects the drill checks look at, for grading in the browser."""
+    env = _kubectl_env(kubeconfig)
+    kubectl_bin = shutil.which("kubectl", path=env.get("PATH"))
+    if not kubectl_bin:
+        return {"ok": False, "error": "kubectl not found on PATH"}
+    _, context = _run_short([kubectl_bin, "config", "current-context"], env)
+    items, err = _kubectl_list(kubectl_bin, env, SNAPSHOT_RESOURCES)
+    if err:
+        return {"ok": False, "error": err}
+    warnings = []
+    extra, err = _kubectl_list(kubectl_bin, env, SNAPSHOT_OPTIONAL)
+    if err:
+        warnings.append("Gateway API resources are not installed")
+    items.extend(extra)
+    return {"ok": True, "context": context, "items": items, "warnings": warnings}
+
+
+def read_grader_files(paths: list) -> dict:
+    """Return {path: content or None} for answer files under GRADER_FILE_ROOTS."""
+    roots = [os.path.realpath(r) for r in GRADER_FILE_ROOTS]
+    out: dict[str, str | None] = {}
+    for raw in paths[:GRADER_MAX_FILES]:
+        if not isinstance(raw, str) or not raw.startswith("/"):
+            continue
+        out[raw] = None
+        real = os.path.realpath(raw)
+        if not any(real == root or real.startswith(root + os.sep) for root in roots):
+            continue
+        try:
+            if not os.path.isfile(real):
+                continue
+            with open(real, "rb") as fh:
+                out[raw] = fh.read(GRADER_MAX_FILE_BYTES).decode("utf-8", errors="replace")
+        except OSError:
+            continue
+    return out
+
+
+# The bridge hands out a shell and cluster data, so only pages of the app may call
+# it. A browser states the calling page in the Origin header and cannot be made to
+# lie about it; the Host check stops DNS rebinding, where a hostile name resolves
+# to 127.0.0.1 and its page then looks same-origin.
+DEFAULT_ALLOWED_ORIGINS = ("https://dariuszparys.github.io",)
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def normalize_origin(value: str) -> str:
+    """Return scheme://host[:port] in lower case, "null" as is, or "" if unusable."""
+    raw = (value or "").strip().lower()
+    if raw == "null":
+        return "null"
+    try:
+        parts = urlsplit(raw)
+        port = parts.port
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return ""
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    default_port = 443 if parts.scheme == "https" else 80
+    return f"{parts.scheme}://{host}" + (f":{port}" if port and port != default_port else "")
+
+
+def _is_loopback(hostname: str) -> bool:
+    return hostname in LOOPBACK_HOSTS or hostname.endswith(".localhost")
+
+
+class OriginPolicy:
+    def __init__(self, extra_origins=(), environ=None):
+        env = os.environ if environ is None else environ
+        self.origins = set()
+        for value in list(DEFAULT_ALLOWED_ORIGINS) + list(extra_origins):
+            origin = normalize_origin(value)
+            if origin:
+                self.origins.add(origin)
+        # Pages opened from file:// (and sandboxed frames on any site) send "null",
+        # so it is honoured only when asked for explicitly.
+        self.allow_null = "null" in self.origins
+        self.hosts = {urlsplit(o).hostname for o in self.origins if o != "null"}
+        # In Codespaces the page is served through GitHub's authenticated port proxy.
+        self.codespaces = env.get("CODESPACES") == "true"
+        domain = (env.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN") or "app.github.dev").lower()
+        name = (env.get("CODESPACE_NAME") or "").lower()
+        prefix = re.escape(name) + r"-\d+" if name else r"[a-z0-9-]+"
+        self._codespace_host = re.compile(rf"^{prefix}\.{re.escape(domain)}$")
+
+    def origin_allowed(self, origin: str | None) -> bool:
+        if not origin:
+            return True  # not a cross-origin browser request (curl, or a same-origin GET)
+        normalized = normalize_origin(origin)
+        if normalized == "null":
+            return self.allow_null
+        if not normalized:
+            return False
+        if normalized in self.origins:
+            return True
+        parts = urlsplit(normalized)
+        hostname = parts.hostname or ""
+        if _is_loopback(hostname):
+            return True
+        return self.codespaces and parts.scheme == "https" and bool(self._codespace_host.match(hostname))
+
+    def host_allowed(self, host_header: str | None) -> bool:
+        if self.codespaces or not host_header:
+            return True  # behind GitHub's proxy the Host header is not the browser's
+        try:
+            hostname = urlsplit("//" + host_header.strip().lower()).hostname or ""
+        except ValueError:
+            return False
+        return _is_loopback(hostname) or hostname in self.hosts
+
+
 class BridgeHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, server_address, RequestHandlerClass, root_dir: Path, kubeconfig: str | None = None, context: str | None = None):
+    def __init__(self, server_address, RequestHandlerClass, root_dir: Path, kubeconfig: str | None = None,
+                 context: str | None = None, policy: OriginPolicy | None = None):
         self.root_dir = root_dir.resolve()
         self.kubeconfig = kubeconfig
         self.pinned_context = context
+        self.policy = policy or OriginPolicy()
         super().__init__(server_address, RequestHandlerClass)
 
 
@@ -243,8 +422,39 @@ class BridgeHandler(BaseHTTPRequestHandler):
         # Keep terminal logs concise
         sys.stderr.write(f"[bridge] {self.address_string()} - {format % args}\n")
 
+    def _caller_refusal(self) -> str:
+        """Why this request may not use the shell or the API, or "" if it may."""
+        policy: OriginPolicy = self.server.policy
+        origin = self.headers.get("Origin")
+        if not policy.host_allowed(self.headers.get("Host")):
+            return f"Host {self.headers.get('Host')!r} is not this bridge"
+        if not policy.origin_allowed(origin):
+            return f"Origin {origin!r} is not allowed; start the bridge with --allow-origin '{origin}' to permit it"
+        if not origin and (self.headers.get("Sec-Fetch-Site") or "").lower() == "cross-site":
+            return "Cross-site request without an Origin header"
+        return ""
+
+    def _refuse_caller(self) -> bool:
+        reason = self._caller_refusal()
+        if not reason:
+            return False
+        sys.stderr.write(f"[bridge] refused {self.command} {self.path}: {reason}\n")
+        body = json.dumps({"ok": False, "error": reason}).encode("utf-8")
+        self.send_response(403)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+        self.close_connection = True
+        return True
+
     def _send_cors_headers(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin")
+        self.send_header("Vary", "Origin")
+        if not origin or not self.server.policy.origin_allowed(origin):
+            return
+        self.send_header("Access-Control-Allow-Origin", origin)
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Access-Control-Allow-Private-Network", "true")
@@ -260,6 +470,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_OPTIONS(self) -> None:
+        if self._refuse_caller():
+            return
         self.send_response(204)
         self._send_cors_headers()
         self.send_header("Content-Length", "0")
@@ -268,6 +480,11 @@ class BridgeHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         req_path = unquote(parsed.path)
+
+        # Static files are the public app; everything else touches the shell or the cluster.
+        guarded = req_path in ("/healthz", "/ws") or req_path.startswith("/api/")
+        if guarded and self._refuse_caller():
+            return
 
         if req_path == "/healthz":
             info = collect_cluster_info(self.server.kubeconfig, self.server.pinned_context)
@@ -278,13 +495,27 @@ class BridgeHandler(BaseHTTPRequestHandler):
             self._handle_websocket()
             return
 
+        if req_path == "/api/snapshot":
+            snap = collect_cluster_snapshot(self.server.kubeconfig)
+            self._send_json(200 if snap.get("ok") else 502, snap)
+            return
+
+        if req_path.startswith("/api/"):
+            # JSON with CORS headers, so a page on another origin can tell "unknown
+            # endpoint" from "bridge unreachable".
+            self._send_json(404, {"ok": False, "error": "Not Found"})
+            return
+
         self._serve_static(req_path)
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         req_path = unquote(parsed.path)
 
-        if req_path != "/api/context":
+        if self._refuse_caller():
+            return
+
+        if req_path not in ("/api/context", "/api/files"):
             self._send_json(404, {"ok": False, "error": "Not Found"})
             return
 
@@ -297,6 +528,14 @@ class BridgeHandler(BaseHTTPRequestHandler):
             data = json.loads(raw.decode("utf-8", errors="replace"))
         except json.JSONDecodeError:
             self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+            return
+
+        if req_path == "/api/files":
+            paths = data.get("paths") if isinstance(data, dict) else None
+            if not isinstance(paths, list):
+                self._send_json(400, {"ok": False, "error": "Missing paths list"})
+                return
+            self._send_json(200, {"ok": True, "files": read_grader_files(paths)})
             return
 
         ctx_name = str(data.get("context") or "").strip() if isinstance(data, dict) else ""
@@ -569,6 +808,11 @@ def main() -> None:
     parser.add_argument("--root", default=str(default_root), help="Static web root directory")
     parser.add_argument("--kubeconfig", default=None, help="Optional kubeconfig path to expose to PTY and status")
     parser.add_argument("--context", default=None, help="Optional pinned kubectl context name")
+    parser.add_argument("--allow-origin", action="append", default=[], metavar="ORIGIN",
+                        help="Extra web origin that may use the bridge, e.g. https://you.github.io (repeatable; "
+                             "'null' admits pages opened from file://). Localhost pages and "
+                             + ", ".join(DEFAULT_ALLOWED_ORIGINS) + " are always allowed. "
+                             "Also read from CKAD_ALLOWED_ORIGINS (comma-separated).")
     args = parser.parse_args()
 
     if args.kubeconfig:
@@ -580,8 +824,13 @@ def main() -> None:
             _run_short([kubectl_bin, "config", "use-context", "--", args.context], env)
 
     root_dir = Path(args.root).resolve()
-    server = BridgeHTTPServer((args.host, args.port), BridgeHandler, root_dir, kubeconfig=args.kubeconfig, context=args.context)
+    env_origins = [o for o in (os.environ.get("CKAD_ALLOWED_ORIGINS") or "").split(",") if o.strip()]
+    policy = OriginPolicy(args.allow_origin + env_origins)
+    server = BridgeHTTPServer((args.host, args.port), BridgeHandler, root_dir, kubeconfig=args.kubeconfig,
+                              context=args.context, policy=policy)
     sys.stderr.write(f"[bridge] Serving {root_dir} at http://{args.host}:{args.port} (WS /ws)\n")
+    sys.stderr.write("[bridge] Shell and API open to: localhost pages, " + ", ".join(sorted(policy.origins))
+                     + (", this Codespace" if policy.codespaces else "") + "\n")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

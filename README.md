@@ -46,6 +46,16 @@ Prefer running against a real Kubernetes control plane? Use the **Cluster Mode**
    python3 tools/bridge.py --port 8766
    ```
 
+The bridge gives a shell and cluster data to the page that connects, so it only
+answers pages of the app: anything served from `localhost`, the hosted page, the
+site passed to `connect-cluster.sh` with `--base-url`, and in Codespaces the
+Codespace's own forwarded address. Requests from any other website are refused
+with 403 and logged in the bridge's terminal. To admit another origin, for
+example a fork's page or a LAN address, start the bridge with
+`--allow-origin https://you.github.io` (repeatable) or set
+`CKAD_ALLOWED_ORIGINS`. A page opened from `file://` is refused as well; open
+the copy the bridge serves at `http://localhost:8766` instead.
+
 4. **Standalone Minikube + Practice Shell:** Follow the classic local setup below to run drills in your own terminal alongside the browser.
 
 ## Getting started (Standalone Minikube)
@@ -131,10 +141,17 @@ memory there, as the [cheatsheet](cheatsheet.md) explains.
    connected real cluster; see the **Chapter setup** box and [minikube.md](minikube.md)).
 3. Click **Check Solution** in the **Live Auto-Grader** to test your cluster state
    against every requirement (solves cleanly if you haven't opened the solution).
+   In Real Cluster mode it reads your cluster through the bridge (`kubectl get`,
+   read-only, plus answer files under `/opt/course` and `/tmp`) and runs the same
+   checks. A few things can't be read that way: Helm releases, local images, live
+   metrics, and whether an object was changed in place. Those checks are listed
+   for you to confirm with the verify commands. A bridge started before this
+   existed has to be restarted.
 4. Stuck? Click **Show hint 1**. Hint 2 only appears after hint 1.
 5. Still stuck? Click **Show solution**, or open the **Quick Ref** drawer (`⌘K`)
    to look up generators and syntax without leaving the drill.
 6. Click **Show verify commands** to inspect the cluster manually, or **Mark as solved**.
+   The line under each verify command says what its output should show.
    The sidebar shows ✓ in green if solved without help and in amber if hints or
    the solution were used.
 7. Open **Show explanation: why it works**. It unlocks once you've solved the
@@ -216,6 +233,7 @@ To start over:
 | `CONTENT-GUIDE.md` | Rules and templates for explanations and curriculum pages |
 | `tools/build.py` | Combines all of the above into `app/data.js` and checks nothing is missing |
 | `tools/bridge.py` | Zero-dependency HTTP server + WebSocket PTY bridge for connecting the UI to a real local/Codespaces shell |
+| `tools/test_bridge.py` | Tests for which pages may call the bridge and which files the grader may read |
 | `tools/check_links.py` | Checks that every docs link is on an exam-allowed site, loads, and has a real anchor |
 | `app/` | The platform UI (`app/js/app.js`, `app/js/platform-ui.js`, workbench, simulated engine, scenarios, `style.css`, and generated `data.js`) |
 | `app/vendor/xterm/` | Vendored [xterm.js](https://xtermjs.org/) (MIT), the terminal emulator behind the Real Cluster terminal; see its `README.md` for versions and how to update |

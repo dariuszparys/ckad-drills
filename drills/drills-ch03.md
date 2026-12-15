@@ -48,7 +48,7 @@ docker build -t ticker:v1 .             # podman: sudo podman build -t ticker:v1
 
 **Verify**
 ```bash
-docker images | grep ticker
+docker images | grep ticker     # one line: ticker with TAG v1
 docker run -d --name t1 ticker:v1 && sleep 11 && docker exec t1 cat /data/ticks.out && docker rm -f t1   # 2-3 lines
 ```
 </details>
@@ -72,9 +72,9 @@ docker save -o /opt/course/3.2/ticker-v1.tar ticker:v1
 
 **Verify**
 ```bash
-ls -lh /opt/course/3.2/ticker-v1.tar
+ls -lh /opt/course/3.2/ticker-v1.tar     # the file exists and is not empty
 docker images | grep ticker           # both v1 and v1.0.1, same IMAGE ID
-tar tf /opt/course/3.2/ticker-v1.tar | head -3
+tar tf /opt/course/3.2/ticker-v1.tar | head -3     # archive entries (blobs/... or layer directories); an error means the tar is broken
 ```
 </details>
 
@@ -97,8 +97,8 @@ k -n build-a create deployment ticker --image=$repo/ticker:v1 --replicas=3
 
 **Verify**
 ```bash
-k -n build-a get deploy ticker
-k -n build-a get po -l app=ticker -o jsonpath='{.items[*].spec.containers[0].image}{"\n"}'
+k -n build-a get deploy ticker     # READY 3/3
+k -n build-a get po -l app=ticker -o jsonpath='{.items[*].spec.containers[0].image}{"\n"}'     # <registry>/ticker:v1 three times, e.g. localhost:5000/ticker:v1
 ```
 </details>
 
@@ -201,7 +201,7 @@ spec:
 **Verify**
 ```bash
 k -n build-c get pod probed-web            # 1/1 Running, RESTARTS 0
-k -n build-c describe pod probed-web | grep -E 'Liveness|Readiness'
+k -n build-c describe pod probed-web | grep -E 'Liveness|Readiness'     # Liveness: http-get http://:80/ delay=10s period=10s #failure=3; Readiness: http-get http://:80/ delay=3s period=5s
 ```
 </details>
 
@@ -264,7 +264,7 @@ spec:
 **Verify**
 ```bash
 k -n build-d get po -l app=proxied           # 2/2 Running
-k -n build-d describe po -l app=proxied | grep -E 'State|Ready' | head
+k -n build-d describe po -l app=proxied | grep -E 'State|Ready' | head     # State: Running and Ready: True for app and proxy
 ```
 </details>
 
@@ -333,7 +333,7 @@ Note: the kubelet's own probes also show up as `GET /` lines with user agent `ku
 
 **Verify**
 ```bash
-cat /opt/course/3.8/access.log
+cat /opt/course/3.8/access.log     # only access lines with "GET / HTTP/1.1" 200: your wget request plus the kube-probe requests
 ```
 </details>
 
@@ -425,7 +425,7 @@ spec:
 **Verify**
 ```bash
 k -n build-f get po -l app=review3      # new pod 2/2 Running, RESTARTS stay 0
-k -n build-f get po -l app=review3 -o jsonpath='{range .items[*].status.containerStatuses[*]}{.name} ready={.ready} restarts={.restartCount}{"\n"}{end}'
+k -n build-f get po -l app=review3 -o jsonpath='{range .items[*].status.containerStatuses[*]}{.name} ready={.ready} restarts={.restartCount}{"\n"}{end}'     # one line per container, web and proxy both ready=true restarts=0
 ```
 </details>
 

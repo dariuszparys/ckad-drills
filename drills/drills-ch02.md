@@ -49,8 +49,8 @@ spec:
 
 **Verify**
 ```bash
-k -n arch-a get pod webpod --show-labels -o wide
-k -n arch-a get pod webpod -o jsonpath='{.spec.containers[0].name}{"\n"}'
+k -n arch-a get pod webpod --show-labels -o wide     # READY 1/1, STATUS Running, LABELS tier=front,type=webserver
+k -n arch-a get pod webpod -o jsonpath='{.spec.containers[0].name}{"\n"}'     # webcont
 ```
 </details>
 
@@ -87,8 +87,8 @@ spec:
 
 **Verify**
 ```bash
-k -n arch-a get endpointslices -l kubernetes.io/service-name=basicsvc
-k -n arch-a run tmp --rm -it --restart=Never --image=busybox -- wget -qO- basicsvc:8080 | head -4
+k -n arch-a get endpointslices -l kubernetes.io/service-name=basicsvc     # PORTS 80, ENDPOINTS shows webpod's IP
+k -n arch-a run tmp --rm -it --restart=Never --image=busybox -- wget -qO- basicsvc:8080 | head -4     # HTML with <title>Welcome to nginx!</title>
 ```
 </details>
 
@@ -108,7 +108,7 @@ k -n arch-a patch svc basicsvc -p '{"spec":{"type":"NodePort","ports":[{"port":8
 **Verify**
 ```bash
 k -n arch-a get svc basicsvc     # TYPE NodePort, PORT(S) 8080:30080/TCP
-minikube ssh -- curl -s localhost:30080 | head -4     # on a cluster with reachable nodes: curl http://<node-ip>:30080
+minikube ssh -- curl -s localhost:30080 | head -4     # HTML with <title>Welcome to nginx!</title>; on a cluster with reachable nodes: curl http://<node-ip>:30080
 ```
 </details>
 
@@ -150,7 +150,7 @@ spec:
 **Verify**
 ```bash
 k -n arch-b get pod logpod          # READY 2/2
-k -n arch-b logs logpod -c logger --tail=3
+k -n arch-b logs logpod -c logger --tail=3     # three date lines, 10 s apart
 ```
 </details>
 
@@ -196,7 +196,7 @@ spec:
 **Verify**
 ```bash
 k -n arch-b get pod native-sidecar        # READY 2/2
-k -n arch-b logs native-sidecar -c log-shipper --tail=3
+k -n arch-b logs native-sidecar -c log-shipper --tail=3     # three "<date> hello" lines, 5 s apart
 ```
 </details>
 
@@ -216,8 +216,8 @@ k -n arch-c get rs -l app=firstdeploy -o jsonpath='{.items[0].metadata.name}' > 
 
 **Verify**
 ```bash
-k -n arch-c get deploy,rs,po -l app=firstdeploy
-cat /tmp/firstdeploy-rs.txt
+k -n arch-c get deploy,rs,po -l app=firstdeploy     # deployment READY 3/3, one ReplicaSet with DESIRED/READY 3, three pods Running
+cat /tmp/firstdeploy-rs.txt     # firstdeploy-<hash>, the same ReplicaSet name as in the list above
 ```
 </details>
 
@@ -257,7 +257,7 @@ k -n arch-a set image pod/webpod webcont=nginx:1.28-alpine
 
 **Verify**
 ```bash
-k -n arch-a get pod webpod -o jsonpath='{.spec.containers[0].image}{"\n"}'
+k -n arch-a get pod webpod -o jsonpath='{.spec.containers[0].image}{"\n"}'     # nginx:1.28-alpine
 k -n arch-a get pod webpod     # RESTARTS 1
 ```
 </details>
@@ -287,7 +287,7 @@ X
 
 **Verify**
 ```bash
-cat /tmp/arch-answers.txt
+cat /tmp/arch-answers.txt     # four lines: pvc, batch/v1, true, integer
 ```
 </details>
 
@@ -362,7 +362,7 @@ k get pods -A --no-headers -o custom-columns=NAME:.metadata.name | grep '^coredn
 
 **Verify**
 ```bash
-cat /tmp/coredns-pods.txt
+cat /tmp/coredns-pods.txt     # one coredns-<hash>-<id> name per CoreDNS pod, nothing else on the line
 ```
 </details>
 

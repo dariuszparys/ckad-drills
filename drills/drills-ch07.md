@@ -64,7 +64,7 @@ spec:
 **Verify**
 ```bash
 k -n expose-a get endpointslices -l kubernetes.io/service-name=secondapp   # 2 endpoints, port 80
-k -n expose-a run t --rm -it --restart=Never --image=busybox:1.36 -- wget -qO- secondapp | head -4
+k -n expose-a run t --rm -it --restart=Never --image=busybox:1.36 -- wget -qO- secondapp | head -4     # HTML with <title>Welcome to nginx!</title>
 ```
 </details>
 
@@ -91,7 +91,7 @@ Why the targetPort patch comes first: Service `secondapp` from 7.1 uses the **na
 
 **Verify**
 ```bash
-k -n expose-a describe svc secondapp | grep -E 'Selector|Endpoints'
+k -n expose-a describe svc secondapp | grep -E 'Selector|Endpoints'     # after switching back: Selector app=secondapp, Endpoints two pod IPs on :80
 ```
 </details>
 
@@ -129,8 +129,8 @@ Without a cloud provider, `EXTERNAL-IP` stays `<pending>`. A LoadBalancer servic
 
 **Verify**
 ```bash
-k -n expose-a get svc
-minikube ssh -- curl -s localhost:32001 | head -4
+k -n expose-a get svc     # secondapp ClusterIP 80/TCP, secondapp-np NodePort 80:32001/TCP, secondapp-lb LoadBalancer 8080:<node port>/TCP
+minikube ssh -- curl -s localhost:32001 | head -4     # HTML with <title>Welcome to nginx!</title>
 k -n expose-a get svc secondapp-lb      # with `minikube tunnel` running: EXTERNAL-IP 127.0.0.1 -> curl 127.0.0.1:8080
 ```
 </details>
@@ -181,7 +181,7 @@ On minikube, `minikube addons enable ingress` is the simpler option. If the addo
 
 **Verify**
 ```bash
-k -n ingress-nginx get ds,svc
+k -n ingress-nginx get ds,svc     # DaemonSet myingress-ingress-nginx-controller with READY = DESIRED, and its LoadBalancer Service plus the -admission Service
 k get ingressclass            # nginx
 ```
 </details>
@@ -275,7 +275,7 @@ spec:
 
 **Verify**
 ```bash
-k -n expose-b get ingress ingress-test
+k -n expose-b get ingress ingress-test     # CLASS nginx, HOSTS webone.com,webtwo.org, PORTS 80
 IP=127.0.0.1     # minikube: with `minikube tunnel` running in another terminal
 # on a cluster where you can reach ClusterIPs: IP=$(k -n ingress-nginx get svc myingress-ingress-nginx-controller -o jsonpath='{.spec.clusterIP}')  (Helm) or ingress-nginx-controller (addon)
 curl -s -H "Host: webone.com" http://$IP | grep title     # Welcome to nginx!
@@ -344,7 +344,7 @@ Once `catchall` exists, 7.7's "404 for unknown host" check no longer holds.
 **Verify**
 ```bash
 IP=127.0.0.1     # minikube: with `minikube tunnel` running in another terminal
-k -n expose-b describe ingress paths
+k -n expose-b describe ingress paths     # Default backend: webone-svc:80; host shop.local with /api -> webtwo-svc:80 and / -> webone-svc:80
 curl -s -H "Host: shop.local" http://$IP/api      # httpd answers (path is passed through as /api -> 404 from httpd is fine; it proves routing)
 curl -s -H "Host: shop.local" http://$IP | grep title     # Welcome to nginx!
 curl -s -H "Host: other.local" http://$IP | grep title    # Welcome to nginx! (catchall -> webone-svc; without catchall: 404)
@@ -409,7 +409,7 @@ Traefik's HTTP entrypoint is 8000, which is why the listener uses that port.
 k -n gw-a get gateway,httproute           # PROGRAMMED True, route Accepted
 k -n traefik port-forward deploy/traefik 8080:8000 &
 sleep 2
-curl -s localhost:8080 | grep title; kill %1
+curl -s localhost:8080 | grep title; kill %1     # <title>Welcome to nginx!</title>
 ```
 </details>
 
@@ -536,7 +536,7 @@ Promote the canary: `k -n strat-a scale deploy app-v2 --replicas=4 && k -n strat
 **Verify**
 ```bash
 k -n strat-a get endpointslices -l kubernetes.io/service-name=myapp -o jsonpath='{range .items[*].endpoints[*]}{.targetRef.name}{"\n"}{end}'   # 5 pods
-k -n strat-a get po -l app=myapp -L version
+k -n strat-a get po -l app=myapp -L version     # 5 pods Running: 4 with VERSION v1, 1 with v2
 ```
 </details>
 

@@ -168,6 +168,57 @@
       '<pre><code class="lang-' + esc(lang || "text") + '">' + esc(code) + "</code></pre></div>"
     );
   }
+  // Verify blocks: each command (or run of commands) gets its own box, and its
+  // trailing "# comment" is shown underneath, so what to look for stays visible
+  // without scrolling and the Copy button copies the command only.
+  var VERIFY_NOTE = /\s{2,}#\s+(.*)$/;
+  function verifyHtml(src) {
+    var lines = String(src || "").replace(/\r/g, "").split("\n");
+    var out = [];
+    var text = [];
+    var i = 0;
+    var hasNote = false;
+    function flushText() {
+      if (text.join("").trim()) out.push(md(text.join("\n")));
+      text = [];
+    }
+    while (i < lines.length) {
+      if (!FENCE.test(lines[i])) { text.push(lines[i]); i++; continue; }
+      flushText();
+      var items = [];
+      var cmds = [];
+      var flush = function (note) {
+        if (note) hasNote = true;
+        if (cmds.length) {
+          items.push(
+            '<div class="verify-item">' + codeBlock(cmds.join("\n"), "bash", true) +
+            (note ? '<div class="verify-expect">' + esc(note) + "</div>" : "") + "</div>"
+          );
+        }
+        cmds = [];
+      };
+      i++;
+      while (i < lines.length && !FENCE.test(lines[i])) {
+        var l = lines[i];
+        i++;
+        if (!l.trim()) continue;
+        if (/^\s*#/.test(l)) {
+          flush();
+          items.push('<p class="verify-note">' + esc(l.replace(/^\s*#\s*/, "")) + "</p>");
+          continue;
+        }
+        var m = VERIFY_NOTE.exec(l);
+        if (m) { cmds.push(l.slice(0, m.index)); flush(m[1]); }
+        else cmds.push(l);
+      }
+      i++;
+      flush();
+      out.push('<div class="verify-list">' + items.join("") + "</div>");
+    }
+    flushText();
+    if (hasNote) out.unshift('<p class="muted small">Run these in your terminal. The line marked → under a command says what to look for in its output.</p>');
+    return out.join("\n");
+  }
   var LONG_CODE = 48;
   function paragraph(text) {
     var html = [];
@@ -385,8 +436,32 @@
     return env;
   }
 
+  function clusterMode() {
+    return CKAD.bridge && CKAD.bridge.getMode ? CKAD.bridge.getMode() : "sandbox";
+  }
+
+  // The grader panel's resting text; it differs between sandbox and Real Cluster mode.
+  function paintGraderIdle() {
+    var resEl = document.getElementById("grader-results");
+    var btn = document.getElementById("check-solution-btn");
+    var badgeEl = document.getElementById("grader-score-badge");
+    if (!resEl || !btn) return;
+    var real = clusterMode() === "bridge";
+    btn.disabled = false;
+    if (badgeEl) badgeEl.textContent = "";
+    resEl.innerHTML = real
+      ? '<div class="muted small">Click <strong>Check Solution</strong> to read your cluster through the bridge (read-only) and run the same checks as the sandbox. What can\'t be read from the cluster is listed for you to check by hand.</div>'
+      : '<div class="muted small">Solve the task in the terminal or YAML editor, then click <strong>Check Solution</strong> to verify every requirement automatically.</div>';
+  }
+
+  var lastClusterMode = clusterMode();
+
   function updateClusterPills() {
-    var mode = CKAD.bridge && CKAD.bridge.getMode ? CKAD.bridge.getMode() : "sandbox";
+    var mode = clusterMode();
+    if (mode !== lastClusterMode) {
+      lastClusterMode = mode;
+      paintGraderIdle();
+    }
     var statusObj = CKAD.bridge && CKAD.bridge.getStatusInfo ? CKAD.bridge.getStatusInfo() : null;
     var state = statusObj ? statusObj.state : "disconnected";
     var ctxName = statusObj && statusObj.clusterInfo && statusObj.clusterInfo.context ? statusObj.clusterInfo.context : "";
@@ -876,7 +951,7 @@
         return '<div class="step hint" data-step="hint' + i + '"><button class="reveal" data-act="hint" data-n="' + i + '">💡 Show hint ' + (i + 1) + '</button><div class="body md">' + md(hint) + "</div></div>";
       }).join("") +
       '<div class="step sol" data-step="solution"><button class="reveal" data-act="solution">📖 Show solution</button><div class="body md">' + md(d.solution) + "</div></div>" +
-      (d.verify ? '<div class="step ver" data-step="verify"><button class="reveal" data-act="verify">🔎 Show verify commands</button><div class="body md">' + md(d.verify) + "</div></div>" : "") +
+      (d.verify ? '<div class="step ver" data-step="verify"><button class="reveal" data-act="verify">🔎 Show verify commands</button><div class="body md">' + verifyHtml(d.verify) + "</div></div>" : "") +
       (d.explanation ? '<div class="step exp" data-step="explain"><button class="reveal" data-act="explain"></button><div class="body md">' + md(d.explanation) + "</div></div>" : "") +
       (ch.mock && !reading
         ? '<div class="step score-step" data-step="score"><button class="reveal" data-act="score">🧮 Score checklist (' + d.points + ' pts)</button><div class="body"><p class="muted small">Updated automatically by Check Solution, or check items manually for Real Cluster mode.</p>' +
@@ -931,6 +1006,7 @@
     if (!reading) {
       if (ch.mock) examClock(root);
       else drillTimer(root, d.minutes);
+      paintGraderIdle();
     }
 
     function paint() {
@@ -983,31 +1059,100 @@
         resEl.innerHTML = '<div class="muted small">Auto-grader unavailable in this environment.</div>';
         return;
       }
-      var mode = CKAD.bridge && CKAD.bridge.getMode ? CKAD.bridge.getMode() : "sandbox";
-      if (mode === "bridge") {
-        resEl.innerHTML = '<div class="muted small">In Real Cluster mode, use the <strong>Verify commands</strong> below in your terminal and mark solved / score manually.</div>';
-        return;
-      }
+      if (clusterMode() === "bridge") return runRealGrader(resEl, badgeEl);
+      showReport(CKAD.scenarios.gradeDrill(d.id, env.cluster), resEl, badgeEl);
+    }
 
-      var report = CKAD.scenarios.gradeDrill(d.id, env.cluster);
+    // Real Cluster mode without a usable bridge: the requirements as a list to compare by hand.
+    function showManualChecklist(resEl, badgeEl, why) {
+      var scenario = typeof CKAD.scenarios.get === "function" ? CKAD.scenarios.get(d.id) : null;
+      var checks = scenario ? scenario.checks : [];
+      resEl.innerHTML =
+        '<div class="muted small">' + why + " " +
+        (d.verify ? "Run the <strong>verify commands</strong> below and compare" : "Compare your cluster") +
+        (checks.length ? " with this list, then " : ", then ") +
+        (ch.mock ? "tick the score checklist" : "click <strong>Mark as solved</strong>") + ".</div>" +
+        checks.map(function (c) {
+          var pts = typeof c.points === "number" ? c.points : 1;
+          return (
+            '<div class="grader-check manual"><span class="grader-icon">○</span><div style="min-width:0;flex:1">' +
+            esc(c.label) + (ch.mock ? ' <span class="muted">(' + pts + " pts)</span>" : "") + "</div></div>"
+          );
+        }).join("");
+      if (badgeEl) badgeEl.textContent = checks.length ? checks.length + " to check by hand" : "";
+      if (d.verify && !p.verify) { p.verify = true; save(); paint(); }
+    }
+
+    function runRealGrader(resEl, badgeEl) {
+      // Grading uses the bridge's HTTP side, so it works whether or not the terminal is connected.
+      var bridge = CKAD.bridge;
+      if (!bridge || !CKAD.realGrader || typeof bridge.fetchSnapshot !== "function") {
+        return showManualChecklist(resEl, badgeEl, "Real-cluster grading is unavailable here, so nothing is checked automatically.");
+      }
+      var btn = document.getElementById("check-solution-btn");
+      if (btn) btn.disabled = true;
+      if (badgeEl) badgeEl.textContent = "";
+      resEl.innerHTML = '<div class="muted small">Reading the cluster…</div>';
+      CKAD.realGrader.gradeDrill(d.id, bridge).then(function (report) {
+        if (!document.body.contains(resEl)) return;
+        if (btn) btn.disabled = false;
+        showReport(report, resEl, badgeEl);
+      }, function (err) {
+        if (!document.body.contains(resEl)) return;
+        if (btn) btn.disabled = false;
+        // A bridge from before this feature answers 404 without CORS headers, which a
+        // page on another origin only sees as a failed fetch, so both cases get the hint.
+        var detail = err && err.code === "unsupported" ? "" : " (" + esc(err && err.message ? err.message : String(err)) + ")";
+        showManualChecklist(resEl, badgeEl,
+          "The cluster could not be read through the bridge" + detail + ", so nothing was checked automatically. " +
+          "Check that the bridge is running. One started before grading existed can't do this: stop it and start it again with the setup command from the cluster dialog.");
+      });
+    }
+
+    function showReport(report, resEl, badgeEl) {
+      var manualCount = report.manualCount || 0;
+      var autoCount = report.totalCount - manualCount;
+      var real = report.context !== undefined;
       if (badgeEl) {
-        badgeEl.textContent = report.passedCount + "/" + report.totalCount + " checks" +
+        badgeEl.textContent = (autoCount ? report.passedCount + "/" + autoCount + " checks" : "") +
+          (manualCount ? (autoCount ? " · " : "") + manualCount + " by hand" : "") +
           (ch.mock ? " (" + report.pointsEarned + "/" + report.pointsMax + " pts)" : "");
       }
-      resEl.innerHTML = report.results.map(function (r) {
+      var allAutoPassed = autoCount > 0 && report.passedCount === autoCount;
+      var note = "";
+      // Snapshot warnings (a missing Gateway API) matter only to the checks they explain.
+      var warnings = (report.warnings || []).filter(function (w) {
+        return /gateway/i.test(w) && report.results.some(function (r) {
+          return !r.pass && !r.manual && /gateway|httproute/i.test(r.label + " " + r.detail);
+        });
+      });
+      if (real) {
+        note = '<div class="muted small">Checked against ' +
+          (report.context ? "<strong>" + esc(report.context) + "</strong>" : "your cluster") + ". " +
+          (manualCount
+            ? (allAutoPassed ? "Everything that could be read passed. " : "") +
+              "Items marked ○ can't be read from the cluster: check them with the <strong>verify commands</strong>" +
+              (ch.mock ? " and tick them in the score checklist." : ", then click <strong>Mark as solved</strong>.")
+            : "") +
+          (warnings.length ? " " + esc(warnings.join(". ")) + "." : "") +
+          "</div>";
+      }
+      resEl.innerHTML = note + report.results.map(function (r) {
+        var cls = r.pass ? "pass" : r.manual ? "manual" : "fail";
         return (
-          '<div class="grader-check ' + (r.pass ? "pass" : "fail") + '">' +
-          '<span class="grader-icon">' + (r.pass ? "✓" : "✕") + "</span>" +
+          '<div class="grader-check ' + cls + '">' +
+          '<span class="grader-icon">' + (r.pass ? "✓" : r.manual ? "○" : "✕") + "</span>" +
           '<div style="min-width:0;flex:1">' +
-          "<div>" + esc(r.label) + (ch.mock ? ' <span class="muted">(' + r.points + " pts)</span>" : "") + "</div>" +
-          (r.detail ? '<div class="grader-detail">' + esc(r.detail) + "</div>" : "") +
+          "<div>" + esc(real ? r.label.replace(/ in VFS\b/, "") : r.label) + (ch.mock ? ' <span class="muted">(' + r.points + " pts)</span>" : "") + "</div>" +
+          (r.detail ? '<div class="grader-detail">' + (r.manual ? "Check by hand: " : "") + esc(r.detail) + "</div>" : "") +
           "</div></div>"
         );
       }).join("");
 
-      // Sync mock scoring checklist if lengths match
+      // Sync mock scoring checklist if lengths match; hand-checked items keep the user's tick
       if (ch.mock && d.scoring && Array.isArray(d.scoring.checks) && report.results.length === d.scoring.checks.length) {
-        p.score = report.results.map(function (r) { return !!r.pass; });
+        var prevScore = p.score || [];
+        p.score = report.results.map(function (r, idx) { return r.manual ? !!prevScore[idx] : !!r.pass; });
         root.querySelectorAll('.score-step input[type="checkbox"][data-i]').forEach(function (cb, idx2) {
           cb.checked = !!p.score[idx2];
         });
@@ -1026,7 +1171,8 @@
         paint();
         toast("All checks passed! Drill marked solved.", "ok");
       } else {
-        touchPractice(p, false);
+        if (manualCount && d.verify) p.verify = true;
+        if (!(manualCount && allAutoPassed)) touchPractice(p, false);
         save();
         paint();
       }

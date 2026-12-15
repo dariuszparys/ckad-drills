@@ -75,7 +75,7 @@ k -n debug-b set image deploy/shop nginx=nginx:1.27-alpine
 
 **Verify**
 ```bash
-k -n debug-b rollout status deploy/shop
+k -n debug-b rollout status deploy/shop     # deployment "shop" successfully rolled out
 ```
 </details>
 
@@ -249,7 +249,7 @@ Other removals to know: `networking.k8s.io/v1beta1` Ingress (removed v1.22, use 
 **Verify**
 ```bash
 k -n debug-d get deploy legacy       # 1/1
-k api-versions | grep -E '^apps/|^batch/|^networking'
+k api-versions | grep -E '^apps/|^batch/|^networking'     # apps/v1, batch/v1 and networking.k8s.io/v1 are what the cluster serves
 ```
 </details>
 
@@ -277,7 +277,7 @@ k -n debug-e logs distroless -c $(k -n debug-e get pod distroless -o jsonpath='{
 **Verify**
 ```bash
 cat /opt/course/8.6/ps.txt                     # contains /pause
-k -n debug-e get pod distroless -o jsonpath='{.spec.ephemeralContainers[*].name}{"\n"}'
+k -n debug-e get pod distroless -o jsonpath='{.spec.ephemeralContainers[*].name}{"\n"}'     # debugger-<suffix>, one name per k debug run
 ```
 </details>
 
@@ -358,7 +358,7 @@ k top node
 
 **Verify**
 ```bash
-cat /opt/course/8.8/top.txt
+cat /opt/course/8.8/top.txt     # one line, <namespace>/<pod>: the first row of k top pod -A --sort-by=memory
 ```
 </details>
 
@@ -379,7 +379,7 @@ k events -n debug-a --types=Warning > /opt/course/8.9/warnings.txt     # k event
 
 **Verify**
 ```bash
-cat /opt/course/8.9/warnings.txt
+cat /opt/course/8.9/warnings.txt     # only Warning rows from debug-a (such as FailedScheduling from 8.1), oldest first
 ```
 </details>
 

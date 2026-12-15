@@ -274,6 +274,11 @@ echo "======================================================================"
 echo ""
 
 BRIDGE_ARGS=(--port "$PORT" --root "$WORK_ROOT" --context "$ACTIVE_CTX")
+# The bridge only answers pages of the app: admit the site this script was set up for.
+SITE_ORIGIN="$(printf '%s' "$BASE_URL" | sed -E 's#^(https?://[^/]+).*$#\1#')"
+case "$SITE_ORIGIN" in
+  http://*|https://*) BRIDGE_ARGS+=(--allow-origin "$SITE_ORIGIN") ;;
+esac
 if [ -n "$KUBECONFIG_PATH" ]; then
   BRIDGE_ARGS+=(--kubeconfig "$KUBECONFIG_PATH")
 fi

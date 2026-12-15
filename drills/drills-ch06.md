@@ -79,7 +79,7 @@ spec:
 
 **Verify**
 ```bash
-k -n sec-a exec capapp -- grep CapEff /proc/1/status
+k -n sec-a exec capapp -- grep CapEff /proc/1/status     # CapEff: 00000000a20435fb on containerd (minikube, kind); other runtimes start from a different default set
 capsh --decode=<hex value>      # on a node with libcap2-bin; should list cap_net_admin, cap_sys_time
 ```
 </details>
@@ -265,7 +265,7 @@ spec:
 
 **Verify**
 ```bash
-k -n sec-d exec dbclient -- sh -c 'echo $DB_USER $DB_PASS; cat /mysqlpassword/password; ls -la /mysqlpassword'
+k -n sec-d exec dbclient -- sh -c 'echo $DB_USER $DB_PASS; cat /mysqlpassword/password; ls -la /mysqlpassword'     # app Tr@1nPass, then Tr@1nPass from the file, then a listing with password and username
 # files are symlinks to ..data/
 ```
 </details>
@@ -306,7 +306,7 @@ spec:
 k auth can-i list secrets   -n sec-e   --as=system:serviceaccount:sec-e:secret-reader   # yes
 k auth can-i delete secrets -n sec-e   --as=system:serviceaccount:sec-e:secret-reader   # no
 k auth can-i list secrets   -n default --as=system:serviceaccount:sec-e:secret-reader   # no
-k -n sec-e get pod reader -o jsonpath='{.spec.serviceAccountName}{"\n"}'
+k -n sec-e get pod reader -o jsonpath='{.spec.serviceAccountName}{"\n"}'     # secret-reader
 ```
 </details>
 
@@ -412,7 +412,7 @@ spec:
 
 **Verify**
 ```bash
-k -n net-a describe netpol deny-default
+k -n net-a describe netpol deny-default     # PodSelector <none> (all pods), ingress and egress both <none> (isolated), Policy Types: Ingress, Egress
 k -n net-a run t --rm -it --restart=Never --image=busybox:1.36 -- wget -T 3 -qO- http://kubernetes.default   # wget: bad address 'kubernetes.default' (DNS egress blocked)
 ```
 </details>
@@ -532,7 +532,7 @@ Two entries in one `from` list are OR'd. Putting `namespaceSelector` and `podSel
 
 **Verify**
 ```bash
-k -n net-b get netpol api-ingress -o yaml | grep -A12 'ingress:'
+k -n net-b get netpol api-ingress -o yaml | grep -A12 'ingress:'     # one from: list with two items (ipBlock 10.0.0.0/16 except 10.0.5.0/24, namespaceSelector team: frontend) and port 8080 TCP
 # test backend on 8080 and a frontend namespace (the ipBlock part isn't tested here)
 k -n net-b run api --image=nginxinc/nginx-unprivileged:1.27 -l app=api --port=8080 && k -n net-b expose pod api --port=8080
 k create ns net-fe && k label ns net-fe team=frontend
