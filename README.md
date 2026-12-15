@@ -27,7 +27,7 @@ Open <https://dariuszparys.github.io/ckad-drills/> or `index.html` and jump stra
 
 ## Optional Real Cluster Workflows
 
-Prefer running against a real Kubernetes control plane? Use the **Cluster Mode** switcher in the app:
+Prefer running against a real Kubernetes control plane? Use the **Cluster Mode** switcher in the app: Once connected, the terminal is a full terminal emulator on your shell, so `vim`, `nvim`, `less` and `k9s` work as they do in a local terminal.
 
 1. **Local Docker or Any Kubernetes Cluster (Zero-Clone Setup):** Open the **Cluster Execution Mode** dialog from the dashboard or top bar (`🐳 Connect Docker / K8s Cluster`) and run the generated one-liner in your terminal — no git clone required:
 
@@ -218,6 +218,7 @@ To start over:
 | `tools/bridge.py` | Zero-dependency HTTP server + WebSocket PTY bridge for connecting the UI to a real local/Codespaces shell |
 | `tools/check_links.py` | Checks that every docs link is on an exam-allowed site, loads, and has a real anchor |
 | `app/` | The platform UI (`app/js/app.js`, `app/js/platform-ui.js`, workbench, simulated engine, scenarios, `style.css`, and generated `data.js`) |
+| `app/vendor/xterm/` | Vendored [xterm.js](https://xtermjs.org/) (MIT), the terminal emulator behind the Real Cluster terminal; see its `README.md` for versions and how to update |
 | `.devcontainer/` | 1-click GitHub Codespaces setup with 2-node `kind` cluster, `kubectl`, `helm`, and bridge |
 | `ckad-env.sh` | Bash practice shell with the exam aliases and GNU sed |
 | `cheatsheet.md`, `minikube.md` | Reference docs the drills link to. They are embedded in `app/data.js` and open rendered inside the page |

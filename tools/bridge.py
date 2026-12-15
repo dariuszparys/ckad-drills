@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import codecs
 import errno
 import fcntl
 import hashlib
@@ -414,8 +415,12 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 pass
 
         env = _kubectl_env(self.server.kubeconfig)
-        env.setdefault("TERM", "xterm-256color")
-        env.setdefault("COLORTERM", "truecolor")
+        # The browser end is xterm.js whatever terminal the bridge was started
+        # from, so programs must not pick up that terminal's identity.
+        env["TERM"] = "xterm-256color"
+        env["COLORTERM"] = "truecolor"
+        for inherited in ("TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TMUX", "TMUX_PANE"):
+            env.pop(inherited, None)
 
         proc = subprocess.Popen(
             argv,
@@ -443,6 +448,10 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 except OSError:
                     return False
 
+        # A read can end in the middle of a multi-byte character; decoding each
+        # chunk on its own would turn its two halves into U+FFFD.
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
         def pty_reader_loop() -> None:
             while not stop_event.is_set():
                 try:
@@ -458,8 +467,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
                         continue
                     if not data:
                         break
-                    text = data.decode("utf-8", errors="replace")
-                    if not ws_send_json({"type": "output", "data": text}):
+                    text = decoder.decode(data)
+                    if text and not ws_send_json({"type": "output", "data": text}):
                         break
                 if proc.poll() is not None:
                     # Drain any remaining bytes once process exits
@@ -471,7 +480,9 @@ class BridgeHandler(BaseHTTPRequestHandler):
                             rem = os.read(master_fd, 4096)
                             if not rem:
                                 break
-                            ws_send_json({"type": "output", "data": rem.decode("utf-8", errors="replace")})
+                            text = decoder.decode(rem)
+                            if text:
+                                ws_send_json({"type": "output", "data": text})
                     except OSError:
                         pass
                     ws_send_json({"type": "exit", "code": proc.returncode})

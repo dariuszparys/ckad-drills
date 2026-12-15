@@ -275,12 +275,12 @@
           }
           if (msg && msg.type === 'error' && msg.message) {
             lastError = msg.message;
-            emitOutput(`\n[bridge error] ${msg.message}\n`);
+            emitOutput(`\r\n[bridge error] ${msg.message}\r\n`);
             emitStatus();
             return;
           }
           if (msg && msg.type === 'exit') {
-            emitOutput(`\n[shell exited with code ${msg.code}]\n`);
+            emitOutput(`\r\n[shell exited with code ${msg.code}]\r\n`);
             return;
           }
           if (msg && msg.type === 'pong') return;
