@@ -323,6 +323,145 @@
     return true;
   }
 
+  // ---------- Real Cluster screen (xterm.js on the bridge PTY) ----------
+  // The bridge keeps one PTY for the page while Terminal instances come and go
+  // with every drill, so the emulator lives here and each instance mounts it.
+  var PTY_THEME = {
+    cursor: "#8ab4f8",
+    cursorAccent: "#0c0e13",
+    selectionBackground: "rgba(138, 180, 248, 0.35)",
+    black: "#1d2230", red: "#f28b82", green: "#6dd58c", yellow: "#f5b951",
+    blue: "#8ab4f8", magenta: "#d7aefb", cyan: "#78d9ec", white: "#dce2ef",
+    brightBlack: "#7e8699", brightRed: "#f6aea9", brightGreen: "#93e3a8", brightYellow: "#f8cd7f",
+    brightBlue: "#aecbfa", brightMagenta: "#e5c8fd", brightCyan: "#a1e4f2", brightWhite: "#ffffff"
+  };
+
+  var ptyScreen = null;
+
+  function whenFontLoaded(fontFamily, fontSize, cb) {
+    var fonts = typeof document !== "undefined" ? document.fonts : null;
+    if (!fonts || typeof fonts.load !== "function") { cb(); return; }
+    var done = false;
+    var finish = function () {
+      if (done) return;
+      done = true;
+      cb();
+    };
+    try {
+      fonts.load(fontSize + "px " + fontFamily).then(finish, finish);
+    } catch (e) {
+      finish();
+    }
+    setTimeout(finish, 1500);
+  }
+
+  function getPtyScreen(bridge) {
+    if (ptyScreen) return ptyScreen;
+    if (!bridge || typeof document === "undefined") return null;
+    if (typeof global.Terminal !== "function" || !global.FitAddon || typeof global.FitAddon.FitAddon !== "function") {
+      return null;
+    }
+    if (typeof bridge.onOutput !== "function" || typeof bridge.sendInput !== "function") return null;
+
+    var term = new global.Terminal({
+      cols: 120,
+      rows: 32,
+      cursorBlink: true,
+      fontSize: 13,
+      scrollback: 5000,
+      theme: PTY_THEME
+    });
+    var fit = new global.FitAddon.FitAddon();
+    term.loadAddon(fit);
+
+    var host = el("div", "term-pty-host");
+    var screen = { term: term, fit: fit, host: host, opened: false, opening: null };
+    var lastState = typeof bridge.getStatus === "function" ? bridge.getStatus() : "disconnected";
+
+    function isConnected() {
+      return typeof bridge.getStatus === "function" && bridge.getStatus() === "connected";
+    }
+
+    screen.send = function (data) {
+      if (!isConnected()) return;
+      try { bridge.sendInput(data); } catch (e) { /* socket closed mid-keystroke */ }
+    };
+
+    screen.charBeforeCursor = function () {
+      var buf = term.buffer.active;
+      if (buf.cursorX === 0) return "";
+      var line = buf.getLine(buf.baseY + buf.cursorY);
+      return line ? line.translateToString(false, buf.cursorX - 1, buf.cursorX) : "";
+    };
+
+    screen.open = function (styleSource, cb) {
+      if (screen.opened) { cb(); return; }
+      if (screen.opening) { screen.opening.push(cb); return; }
+      screen.opening = [cb];
+
+      var cs = global.getComputedStyle ? global.getComputedStyle(styleSource) : null;
+      var fontFamily = (cs && cs.fontFamily) || "monospace";
+      var theme = {};
+      Object.keys(PTY_THEME).forEach(function (k) { theme[k] = PTY_THEME[k]; });
+      theme.background = (cs && cs.getPropertyValue("--term-bg").trim()) || "#0c0e13";
+      theme.foreground = (cs && cs.getPropertyValue("--term-fg").trim()) || "#e4e7ee";
+      term.options.fontFamily = fontFamily;
+      term.options.theme = theme;
+
+      // xterm measures the cell width once on open; a web font that arrives
+      // later would leave every column misaligned.
+      whenFontLoaded(fontFamily, term.options.fontSize, function () {
+        term.open(host);
+        screen.opened = true;
+        var waiting = screen.opening;
+        screen.opening = null;
+        waiting.forEach(function (fn) { fn(); });
+      });
+    };
+
+    term.attachCustomKeyEventHandler(function (e) {
+      if (e.type !== "keydown") return true;
+      var key = (e.key || "").toLowerCase();
+      if (e.metaKey && key === "k") return false;
+      if (e.ctrlKey && e.shiftKey && key === "v") return false;
+      if (e.ctrlKey && e.shiftKey && key === "c") {
+        var sel = term.getSelection();
+        if (sel && global.navigator && global.navigator.clipboard) {
+          global.navigator.clipboard.writeText(sel).catch(function () {});
+        }
+        e.preventDefault();
+        return false;
+      }
+      return true;
+    });
+
+    term.onData(function (data) { screen.send(data); });
+    term.onResize(function (size) {
+      if (typeof bridge.resize === "function") bridge.resize(size.cols, size.rows);
+    });
+    bridge.onOutput(function (chunk) {
+      if (chunk !== undefined && chunk !== null) term.write(String(chunk));
+    });
+    if (typeof bridge.onStatusChange === "function") {
+      bridge.onStatusChange(function () {
+        var st = bridge.getStatus();
+        // A new connection is a new shell: drop the old screen and tell the
+        // fresh PTY how large this one is.
+        if (st === "connected" && lastState !== "connected") {
+          term.reset();
+          if (typeof bridge.resize === "function") bridge.resize(term.cols, term.rows);
+        }
+        lastState = st;
+      });
+    }
+
+    ptyScreen = screen;
+    return screen;
+  }
+
+  // Created at load so shell output that arrives before a drill opens is kept.
+  getPtyScreen(CKAD.bridge);
+
   function Terminal(container, opts) {
     if (!(this instanceof Terminal)) return new Terminal(container, opts);
     if (!container) throw new Error("Terminal requires a container element");
@@ -353,6 +492,9 @@
     this._bridgeStreamEl = null;
     this._unsubOutput = null;
     this._unsubStatus = null;
+    this._pty = getPtyScreen(this.bridge);
+    this._ptyResizeObserver = null;
+    this._ptyFitQueued = false;
 
     this._buildDOM();
     this._bindEvents();
@@ -445,7 +587,10 @@
     promptRow.appendChild(this.promptEl);
     promptRow.appendChild(inputWrap);
 
+    this.ptyEl = el("div", "term-pty");
+
     root.appendChild(toolbar);
+    root.appendChild(this.ptyEl);
     root.appendChild(this.outputEl);
     root.appendChild(promptRow);
 
@@ -496,13 +641,29 @@
       self._handleKeyDown(e);
     });
 
-    // Ensure global single-key shortcuts never fire while inside terminal
+    // Ensure global single-key shortcuts never fire while inside terminal.
+    // On the Real Cluster screen Ctrl+K belongs to the shell (kill-line), so
+    // only Cmd+K opens the Command Palette from there.
     this.rootEl.addEventListener("keydown", function (e) {
-      var isCmdPalette = (e.metaKey || e.ctrlKey) && e.key && e.key.toLowerCase() === "k";
+      var isK = e.key && e.key.toLowerCase() === "k";
+      var inPty = self.ptyEl.contains(e.target);
+      var isCmdPalette = isK && (e.metaKey || (e.ctrlKey && !inPty));
       if (!isCmdPalette) {
         e.stopPropagation();
       }
     });
+
+    this.ptyEl.addEventListener("mousedown", function () {
+      // Leave the editor/visualizer focus when the screen is clicked in split view
+      if (self._ptyActive()) setTimeout(function () { self.focus(); }, 0);
+    });
+
+    if (this._pty && typeof global.ResizeObserver === "function") {
+      this._ptyResizeObserver = new global.ResizeObserver(function () {
+        self._queuePtyFit();
+      });
+      this._ptyResizeObserver.observe(this.ptyEl);
+    }
   };
 
   Terminal.prototype._syncBridgeBindings = function () {
@@ -513,7 +674,7 @@
       return;
     }
 
-    if (typeof this.bridge.onOutput === "function") {
+    if (!this._pty && typeof this.bridge.onOutput === "function") {
       this._unsubOutput = this.bridge.onOutput(function (chunk) {
         if (self.destroyed) return;
         self._appendBridgeStream(chunk);
@@ -546,6 +707,41 @@
       if (st.state) return st.state;
     }
     return "disconnected";
+  };
+
+  Terminal.prototype._ptyActive = function () {
+    return !!this._pty && this._getMode() === "bridge" && this._getBridgeState() === "connected";
+  };
+
+  Terminal.prototype._syncPtyView = function () {
+    var active = this._ptyActive();
+    var wasActive = this.rootEl.classList.contains("is-pty");
+    this.rootEl.classList.toggle("is-pty", active);
+    if (!active) return;
+
+    var self = this;
+    var screen = this._pty;
+    if (screen.host.parentNode !== this.ptyEl) this.ptyEl.appendChild(screen.host);
+    screen.open(this.rootEl, function () {
+      if (self.destroyed || !self._ptyActive()) return;
+      self._queuePtyFit();
+      if (!wasActive) screen.term.scrollToBottom();
+    });
+  };
+
+  Terminal.prototype._queuePtyFit = function () {
+    var self = this;
+    if (this._ptyFitQueued || this.destroyed) return;
+    this._ptyFitQueued = true;
+    var raf = global.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+    raf(function () {
+      self._ptyFitQueued = false;
+      if (self.destroyed || !self._ptyActive() || !self._pty.opened) return;
+      // A hidden tab panel measures 0x0; fitting then would shrink the PTY to
+      // a couple of columns and make a running editor redraw into that.
+      if (self.ptyEl.clientWidth < 80 || self.ptyEl.clientHeight < 40) return;
+      try { self._pty.fit.fit(); } catch (e) { /* renderer not ready yet */ }
+    });
   };
 
   Terminal.prototype.setMode = function (mode) {
@@ -598,6 +794,8 @@
         this.statusLabel.textContent = "Real Cluster (Disconnected)";
       }
     }
+
+    this._syncPtyView();
   };
 
   Terminal.prototype._getCwd = function () {
@@ -642,17 +840,35 @@
   };
 
   Terminal.prototype.focus = function () {
-    if (this.inputEl && !this.destroyed) {
+    if (this.destroyed) return;
+    if (this._ptyActive()) {
+      if (this._pty.opened) this._pty.term.focus();
+      return;
+    }
+    if (this.inputEl) {
       this.inputEl.focus();
     }
   };
 
   Terminal.prototype.clear = function () {
+    if (this._ptyActive()) {
+      // Ctrl+L: the shell clears and reprints its prompt, an editor redraws.
+      this._pty.send("\x0c");
+      return;
+    }
     this.outputEl.innerHTML = "";
     this._bridgeStreamEl = null;
   };
 
   Terminal.prototype.insertText = function (text) {
+    if (this._ptyActive()) {
+      var before = this._pty.charBeforeCursor();
+      var lead = before && !/\s/.test(before) && !/^\s/.test(text) ? " " : "";
+      this._pty.send(lead + text);
+      this.focus();
+      return;
+    }
+
     var input = this.inputEl;
     var start = typeof input.selectionStart === "number" ? input.selectionStart : input.value.length;
     var end = typeof input.selectionEnd === "number" ? input.selectionEnd : input.value.length;
@@ -879,6 +1095,11 @@
 
     this._hideAutocomplete();
 
+    if (this._ptyActive()) {
+      if (trimmed) this._pty.send(raw.replace(/\n$/, "") + "\r");
+      return;
+    }
+
     if (!trimmed) {
       this._appendCommandEcho("");
       return;
@@ -1101,6 +1322,10 @@
     this.destroyed = true;
     if (typeof this._unsubOutput === "function") this._unsubOutput();
     if (typeof this._unsubStatus === "function") this._unsubStatus();
+    if (this._ptyResizeObserver) this._ptyResizeObserver.disconnect();
+    if (this._pty && this._pty.host.parentNode === this.ptyEl) {
+      this.ptyEl.removeChild(this._pty.host);
+    }
     this.container.innerHTML = "";
   };
 
